@@ -36,6 +36,7 @@ _B = "http://b"
 _CORTEX = "cortex"
 _OK_BODY = b'{"choices": [{"text": "ok"}]}'
 _PROXY_ONLY = {"PRIMARY_FEASIBLE": "false"}
+_GENERAL = "decider:general"
 
 
 def _snapshot(fps: dict[str, object], *, announce: bool = True):
@@ -193,3 +194,134 @@ def test_a_decider_domain_in_conflict_is_not_listed() -> None:
     table, _cfg = build_config(_PROXY_ONLY)
     snap = _decider_snapshot({_NAME_A: _fp(quantization=_NVFP4), _NAME_B: _fp(quantization=_FP8)})
     assert S._status_proxied(table, snap, None) == ()
+
+
+# --- lanes and decider domains through their real request paths ----------
+
+
+@pytest.fixture
+def mesh_key(monkeypatch):
+    monkeypatch.setenv("LOBES_MESH_KEY", "sk-mesh-join-key")
+    monkeypatch.setenv("LOBES_MESH_NAME", "spark")
+
+
+def _embed(monkeypatch, table, cfg, snap, *, local_status: int = 200) -> list[str]:
+    """POST the lane; the local lane answers *local_status*. Returns the URLs dialled."""
+    from tests.test_mesh_lanes import LANE
+
+    dialled: list[str] = []
+
+    def fake_open(backend, path, body, headers, *, connect_timeout, read_timeout, **_kw):
+        url = str(getattr(backend, "base_url", backend))
+        dialled.append(url)
+        status = local_status if "lane:" in url else 200
+        return _FakeUpstream(status, b'{"data": [{"embedding": [0.1]}]}')
+
+    monkeypatch.setattr(S, "open_upstream", fake_open)
+    S.handle_post(
+        table,
+        cfg,
+        "/v1/embeddings",
+        [("Authorization", "Bearer sk-caller")],
+        json.dumps({"model": LANE.name, "input": "hi"}).encode(),
+        fake_open,
+        replica_snapshot=_no_replicas,
+        mesh_snapshot=snap,
+    )
+    return dialled
+
+
+def _other_checkpoint_snapshot():
+    """The member announces the lane NAME but serves another checkpoint."""
+    import dataclasses
+
+    from lobes.gateway._mesh_routing import RoutingSnapshot
+    from tests.test_mesh_lanes import LANE, ORIN, _orin_snapshot
+
+    snap = _orin_snapshot()
+    ann = dict(snap.announcements)[ORIN]
+    info = ann.roles[LANE.name]
+    wrong = dataclasses.replace(
+        info, fingerprint=dataclasses.replace(info.fingerprint, served_id="someone/other-embedder")
+    )
+    ann = dataclasses.replace(ann, roles={**ann.roles, LANE.name: wrong})
+    return RoutingSnapshot(members=snap.members, announcements=((ORIN, ann),))
+
+
+def test_a_lane_not_hosted_here_is_listed_and_forwarded(monkeypatch, mesh_key) -> None:
+    from tests.test_mesh_lanes import LANE, ORIN, _orin_snapshot
+
+    table, cfg = build_config(_PROXY_ONLY)
+    snap = _orin_snapshot()
+    assert LANE.name in S._status_proxied(table, snap, _no_replicas)
+    assert any(url.startswith(ORIN) for url in _embed(monkeypatch, table, cfg, snap))
+
+
+def test_a_hosted_lane_fails_over_to_a_member_and_is_listed(monkeypatch, mesh_key) -> None:
+    """The review's case: the local lane answers 502, the member serves the request."""
+    from tests.test_mesh_lanes import LANE, ORIN, _lane_env, _orin_snapshot
+
+    table, cfg = build_config({**_lane_env(), **_PROXY_ONLY})
+    snap = _orin_snapshot()
+    dialled = _embed(monkeypatch, table, cfg, snap, local_status=502)
+    assert any(url.startswith(ORIN) for url in dialled)
+    assert LANE.name in S._status_proxied(table, snap, _no_replicas)
+
+
+def test_a_hosted_lane_member_on_another_checkpoint_is_not_listed() -> None:
+    from tests.test_mesh_lanes import LANE, _lane_env
+
+    table, _cfg = build_config({**_lane_env(), **_PROXY_ONLY})
+    assert LANE.name not in S._status_proxied(table, _other_checkpoint_snapshot(), _no_replicas)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "known gap, to be filed: the pool of a hosted lane places members with "
+        "compute_role_placement, which has no checkpoint gate, so a failed local "
+        "lane fails over to a member serving ANOTHER checkpoint under the lane's name"
+    ),
+)
+def test_a_hosted_lane_never_fails_over_to_another_checkpoint(monkeypatch, mesh_key) -> None:
+    from tests.test_mesh_lanes import ORIN, _lane_env
+
+    table, cfg = build_config({**_lane_env(), **_PROXY_ONLY})
+    dialled = _embed(monkeypatch, table, cfg, _other_checkpoint_snapshot(), local_status=502)
+    assert not any(url.startswith(ORIN) for url in dialled)
+
+
+def test_a_decider_domain_is_listed_exactly_when_systemone_forwards_it(mesh_key) -> None:
+    from tests.test_gateway_decider_mesh import _a_and_b, _Recorder, _systemone
+
+    table, cfg = build_config({})
+    snap = _a_and_b()
+    listed = S._status_proxied(table, snap, None)
+    for domain in (_GENERAL, "decider:triage"):
+        rec = _Recorder()
+        resp = _systemone(table, cfg, rec, snap, domain=domain)
+        assert (domain in listed) == (resp.status == 200 and len(rec.calls) == 1)
+
+
+def test_a_decider_domain_in_conflict_is_refused_and_not_listed(mesh_key) -> None:
+    from tests.test_gateway_decider_mesh import (
+        _ORIN_ENV,
+        ORIN,
+        SPARK2,
+        STRANDS,
+        _member,
+        _Recorder,
+        _snapshot,
+        _systemone,
+    )
+
+    clashing = {
+        "DECIDER_DOMAINS": "general=http://decider-general:8000",
+        "DECIDER_DOMAIN_MODELS": f"general={STRANDS}",
+    }
+    snap = _snapshot(_member("orin", ORIN, _ORIN_ENV), _member("spark2", SPARK2, clashing))
+    table, cfg = build_config({})
+    rec = _Recorder()
+    resp = _systemone(table, cfg, rec, snap, domain=_GENERAL)
+    assert resp.status == 409
+    assert _GENERAL not in S._status_proxied(table, snap, None)

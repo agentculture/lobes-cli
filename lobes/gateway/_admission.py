@@ -30,10 +30,11 @@ The rule, in reporting order:
 4. no hosted backend is healthy (which includes a fleet with none) AND
    nothing is forwarded to a verified mesh member (``proxied`` is empty) →
    hold. The reason says whether that was measured: ``unmeasured`` when at
-   least one hosted backend has no fresh probe reading (``health:
-   "unknown"``: just after start, or its reading is older than
-   ``probe_max_age_s``), so it might be healthy; ``unreachable`` when every
-   hosted backend was measured and none is healthy, or there is none
+   least one hosted backend's health was not judged — no fresh probe reading
+   (``health: "unknown"``: just after start, or its reading is older than
+   ``probe_max_age_s``) or a probe round that failed unexpectedly
+   (``health: "error"``) — so it might be healthy; ``unreachable`` when every
+   hosted backend was judged and none answered, or there is none
    (issue #349: a spelling forwarded to a verified mesh member is capacity
    too, so a gateway that hosts nothing but forwards to the mesh admits);
 5. any backend reports requests waiting in its queue → hold, ``waiting``;
@@ -148,10 +149,11 @@ def admission(
     count, *now* is the epoch-seconds instant the status was computed.
     *healthy* is how many HOSTED backends answered healthy (``None``: not
     known). *proxied* is how many request spellings this gateway forwards
-    to a verified mesh member (issue #349, ``/status``'s ``proxied``); either one above zero keeps
-    rule 4 from holding. *unmeasured* is how many hosted backends have no
-    fresh reading; it only chooses rule 4's reason (``unmeasured`` rather
-    than ``unreachable``), never whether it holds.
+    to a verified mesh member (issue #349, ``/status``'s ``proxied``);
+    either one above zero keeps rule 4 from holding. *unmeasured* is how
+    many hosted backends' health was not judged (``unknown`` or ``error``
+    rows); it only chooses rule 4's reason (``unmeasured`` rather than
+    ``unreachable``), never whether it holds.
     *sampled_at* is the epoch seconds of the sample the pressure reading came
     from, ``None`` when that reading is not a measurement, and left out when
     the caller cannot say.

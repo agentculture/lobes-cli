@@ -572,11 +572,12 @@ def test_the_probe_thread_survives_an_unexpected_error() -> None:
     assert probe.calls >= 2
 
 
-def test_an_error_row_is_not_healthy_and_marks_partial() -> None:
+def test_an_error_row_is_not_healthy_holds_unmeasured_and_marks_partial() -> None:
+    """``error``: health could not be judged, so the hold is not "measured and down"."""
     cache = _cache(_FailsOnce(KeyError("x")))
     cache.refresh_one(_BACKEND)
     payload = _cached_status(cache, _EPOCH)
-    assert payload["reason"] == A.REASON_UNREACHABLE
+    assert payload["reason"] == A.REASON_UNMEASURED
     assert payload["busy"]["partial"] is True
 
 
@@ -662,3 +663,72 @@ def test_overview_names_unmeasured_rows_as_the_cause_of_partial() -> None:
     }
     busy = next(s for s in fleet_sections(status) if s["title"] == "Busy")
     assert f"not measured right now: {_BACKEND}" in busy["items"][0]
+
+
+# --- second review of #349 ----------------------------------------------------
+
+
+def test_a_healthy_backend_with_unparsable_metrics_stays_ok(monkeypatch) -> None:
+    from lobes import _metrics
+
+    def broken(_raw):
+        raise OverflowError("cannot parse")
+
+    monkeypatch.setattr(_metrics, "health_ok", lambda _base, timeout: True)
+    monkeypatch.setattr(_metrics, "http_get_text", lambda _url, timeout: "garbage")
+    monkeypatch.setattr(_metrics, "parse_metrics", broken)
+    assert _metrics.probe_backend(_BASE_URL, timeout=1.0) == {"health": _OK, "metrics": None}
+
+
+def test_an_ok_row_without_metrics_marks_partial_and_still_admits() -> None:
+    def no_metrics(base_url, *, timeout):  # noqa: ARG001
+        return {"health": _OK, "metrics": None}
+
+    payload = _status(None, probe=no_metrics)
+    assert payload["busy"]["partial"] is True
+    assert payload["admit"] is True
+
+
+def test_llamacpp_sums_past_the_float_range_do_not_raise() -> None:
+    from lobes import _metrics
+
+    text = "llamacpp:requests_processing 1e308\nllamacpp:requests_processing 1e308\n"
+    parsed = _metrics.parse_metrics(text)
+    assert "running" not in parsed
+    assert "running" in parsed["unsupported"]
+
+
+class _ClockFailsOnce:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def __call__(self) -> float:
+        self.calls += 1
+        if self.calls == 1:
+            raise RuntimeError("clock")
+        return _EPOCH
+
+
+def test_a_clock_that_raises_records_nothing_and_does_not_raise() -> None:
+    cache = _cache(clock=_ClockFailsOnce())
+    cache.refresh_one(_BACKEND)  # must not raise
+    assert cache.readings(_EPOCH)[_BACKEND]["health"] == HEALTH_UNKNOWN
+    cache.refresh_one(_BACKEND)
+    assert cache.readings(_EPOCH)[_BACKEND]["health"] == _OK
+
+
+def test_the_probe_thread_survives_a_clock_that_raises() -> None:
+    clock = _ClockFailsOnce()
+    stamped = threading.Event()
+
+    def watching() -> float:
+        value = clock()
+        stamped.set()
+        return value
+
+    cache = StatusProbeCache(_TARGETS, probe=_up(), clock=watching, interval=0.01)
+    try:
+        assert stamped.wait(5)
+    finally:
+        cache.stop()
+    assert clock.calls >= 2

@@ -177,7 +177,9 @@ def _parse_llamacpp(samples: list) -> dict:
             kv = val if kv is None else max(kv, val)
     out: dict = {"engine": ENGINE_LLAMACPP}
     for field in _ALL_FIELDS:
-        if field in sums:
+        # A sum past the float range is not a measurement (issue #349): the
+        # field is left out, so ``unsupported`` below names it.
+        if field in sums and math.isfinite(sums[field]):
             out[field] = int(sums[field])
     if kv is not None:
         out["kv_cache_usage"] = round(kv, 3)
@@ -267,4 +269,20 @@ def probe_backend(base_url: str, *, timeout: float = 3.0) -> dict:
         # request (halves the timeout cost for a dead backend).
         return {"health": "unreachable", "metrics": None}
     raw = http_get_text(base + "/metrics", timeout=timeout)
-    return {"health": "ok", "metrics": parse_metrics(raw) if raw is not None else None}
+    return {"health": "ok", "metrics": _parse_or_none(raw)}
+
+
+def _parse_or_none(raw: str | None) -> dict | None:
+    """``parse_metrics(raw)``, or ``None`` when there is no body or it cannot be parsed.
+
+    The ``/health`` verdict is already in hand when this runs (issue #349): a
+    scrape that cannot be read must not turn a backend that answered into a
+    failed probe. ``None`` is what an engine with no ``/metrics`` already
+    reports; ``/status`` then marks the busy total partial.
+    """
+    if raw is None:
+        return None
+    try:
+        return parse_metrics(raw)
+    except (ValueError, ArithmeticError, KeyError, TypeError):
+        return None

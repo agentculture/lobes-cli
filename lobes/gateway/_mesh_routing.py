@@ -1103,49 +1103,85 @@ def proxied_names(
     *,
     local_fingerprints: "Mapping[str, ReplicaFingerprint | None] | None" = None,
     hosted: Collection[str] = (),
+    pooled_lanes: Mapping[str, str | None] | None = None,
 ) -> tuple[str, ...]:
-    """The request spellings this gateway forwards to a verified mesh member.
+    """Request spellings this gateway would forward to a verified mesh member.
 
     The admission signal's proxy capacity (issue #349). Every spelling is
-    decided by the SAME placement function the matching forwarder calls, so
-    a name is listed only when a request for it would be forwarded:
+    decided by the SAME placement function the matching request path calls,
+    so a name is listed only when a request for it would be forwarded:
 
     * a **role** (a key of ``lobes.roles.ROLE_BACKEND`` reached by
       ``model``): the plain role name when
       :func:`compute_role_placement` — given this box's own fingerprint for
-      the role in *local_fingerprints*, exactly as the forwarders pass it —
-      has a ``plain_origins`` entry; plus every ``{role}-{member}`` name in
-      its ``suffixed`` lanes (a member whose fingerprint disagrees is
-      reachable only by that name; a plain request for the role then gets
-      404 ``role_infeasible``, so the plain name is NOT listed);
-    * a **specialist lane** (*lanes*: lane name -> pinned checkpoint,
-      ``None`` for an unpinned one): its name when :func:`lane_placement`
-      has a plain origin on that checkpoint;
+      the role in *local_fingerprints*, exactly as the request path passes
+      it — has a ``plain_origins`` entry (for a role hosted here too, those
+      members are in its pool and take over when the local backend fails);
+      plus every ``{role}-{member}`` name in its ``suffixed`` lanes (a
+      member whose fingerprint disagrees is reachable only by that name; a
+      plain request for the role then gets 404 ``role_infeasible``, so the
+      plain name is NOT listed);
+    * a **specialist lane not hosted here** (*lanes*: lane name -> pinned
+      checkpoint, ``None`` for an unpinned one): its name when
+      :func:`lane_placement` has a plain origin on that checkpoint;
+    * a **lane hosted here whose request path pools** (*pooled_lanes*: the
+      embed/rerank lanes; lane name -> checkpoint): its name when the pool's
+      :func:`compute_role_placement` has a plain origin that ALSO announces
+      the lane's checkpoint. The pool itself does not apply that checkpoint
+      gate (a known gap, reported separately); this listing does, so a
+      member on another checkpoint is never counted;
     * a **decider domain** key ``decider:<domain>`` (the ``X-Lobes-Model``
       spelling on ``POST /v1/systemone``): when
       :func:`decider_domain_placement` says ``forward`` (a conflict is 409,
       never forwarded).
 
-    Never listed: a name in *hosted* (a lane or decider domain served on
-    this box, which its forwarder never sends away), the path-routed roles
-    in ``lobes.roles.MEMBER_LANE_EXCLUDED_ROLES`` (``stt``/``tts`` audio
-    POSTs are not forwarded over the mesh; ``decider`` is reached only by
-    domain; ``innereye`` never), and any name no forwarder knows.
+    Never listed: a name in *hosted* (an stt lane or a decider domain served
+    on this box — those request paths serve locally and never fail over),
+    the path-routed roles in ``lobes.roles.MEMBER_LANE_EXCLUDED_ROLES``
+    (``stt``/``tts`` audio POSTs are not forwarded over the mesh; ``decider``
+    is reached only by domain; ``innereye`` never), and any name no request
+    path forwards.
+
+    It is not every forwarded spelling: the ``{role}-{member}`` member lanes
+    of members that agree with the plain pool, and the tier aliases
+    (``main``, ``minor``, ...) that resolve to a listed role, are forwarded
+    too but not listed. Every listed spelling is forwarded.
 
     "Verified" and "live" are routing's own: a member in *snapshot* is in
     the roster (the heartbeat tick evicts a silent member) and its
     ``verified_roles`` passed the ``/capabilities`` verification. A member
     that has just died keeps both until then — the same window routing has.
-    Names only, sorted: no origin or address leaves here.
+    Names only, sorted: no origin or address leaves here (a suffixed name
+    carries a member's NAME, as ``/capabilities`` and ``/v1/models`` do).
     """
     if snapshot is None:
         return ()
     local = local_fingerprints or {}
+    pooled = pooled_lanes or {}
     verified = {role for member in snapshot.members for role in member.verified_roles}
     names: set[str] = set()
     for name in verified - set(hosted):
+        if name in pooled:
+            if _pooled_lane_forwarded(snapshot, name, pooled[name], local.get(name)):
+                names.add(name)
+            continue
         names.update(_forwarded_spellings(snapshot, name, lanes, local))
     return tuple(sorted(names))
+
+
+def _pooled_lane_forwarded(
+    snapshot: RoutingSnapshot,
+    lane: str,
+    served_id: str | None,
+    local_fingerprint: "ReplicaFingerprint | None",
+) -> bool:
+    """Does a hosted lane's pool include a member on the lane's own checkpoint?"""
+    placement = compute_role_placement(snapshot, lane, local_fingerprint=local_fingerprint)
+    ann_by_origin = dict(snapshot.announcements)
+    return any(
+        _announces_served_id(ann_by_origin, origin, lane, served_id)
+        for origin in placement.plain_origins
+    )
 
 
 def _forwarded_spellings(

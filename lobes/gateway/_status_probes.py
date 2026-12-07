@@ -36,8 +36,11 @@ A probe that fails never ends its thread
 ----------------------------------------
 A probe that raises at the socket (``OSError``, ``HTTPException``,
 ``ValueError``) records ``health: "unreachable"``; any other exception records
-``health: "error"``. Either way the reading is stamped and the thread keeps
-probing, so a backend that recovers is read healthy again on the next round.
+``health: "error"`` (health could not be judged). A ``/metrics`` body that
+cannot be parsed is not such a failure: :func:`lobes._metrics.probe_backend`
+keeps the ``/health`` verdict and reports ``metrics: None``. A clock that
+raises records nothing for that round. In every case the thread keeps
+probing, so a backend that recovers is read again on the next round.
 
 Cost
 ----
@@ -140,25 +143,34 @@ class StatusProbeCache:
         return self._max_age
 
     def _probe_once(self, base_url: str) -> dict:
-        """One probe round's result. Never raises."""
+        """One probe round's result. Raises only what the caller guards."""
         try:
             return dict(self._probe(base_url, timeout=self._timeout))
         except (OSError, http.client.HTTPException, ValueError):
             return _no_metrics(HEALTH_UNREACHABLE)
-        except Exception:  # nosec B110 — see below
-            # Deliberately broad, like ReplicaCache's refresh: an unexpected
-            # exception from one round (a parser bug on a strange /metrics
-            # body, say) must not end this backend's thread for the life of
-            # the process. The round is recorded as "error" — measured, and
-            # not healthy — and the next round probes again.
-            return _no_metrics(HEALTH_ERROR)
 
     def refresh_one(self, name: str) -> None:
-        """Probe backend *name* once, now, and store the result with its time."""
-        result = self._probe_once(self._targets[name])
-        finished = float(self._clock())
-        with self._lock:
-            self._value[name] = (result, finished)
+        """Probe backend *name* once, now, and store the result with its time.
+
+        The whole round — probe, stamp and store — is guarded. An unexpected
+        exception from the probe records ``error`` (health could not be
+        judged) with its stamp; one from the clock records nothing, so the
+        previous reading ages into ``unknown``. Either way the caller's loop
+        goes on, so the row recovers when the backend or the clock does.
+        """
+        try:
+            try:
+                result = self._probe_once(self._targets[name])
+            except Exception:  # nosec B110 — see the docstring
+                # Deliberately broad, like ReplicaCache's refresh: an
+                # unexpected exception from one round must not end this
+                # backend's thread for the life of the process.
+                result = _no_metrics(HEALTH_ERROR)
+            finished = float(self._clock())
+            with self._lock:
+                self._value[name] = (result, finished)
+        except Exception:  # nosec B110 — an unstampable round records nothing
+            return
 
     def readings(self, now: float) -> dict[str, dict]:
         """Every target's last reading as of *now*. Never probes, never blocks on one.

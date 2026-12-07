@@ -4703,14 +4703,22 @@ def fleet_status_payload(
                 healthy=sum(1 for row in backends if row["health"] == "ok"),
                 sampled_at=sampled_at,
                 proxied=len(proxied),
-                unmeasured=sum(1 for row in backends if row["health"] == HEALTH_UNKNOWN),
+                unmeasured=sum(1 for row in backends if row["health"] in _UNMEASURED),
             )
         )
     return payload
 
 
-# A row whose queue was not measured: no fresh reading, or the probe failed.
+# A row whose health was not judged: no fresh reading, or the probe failed
+# unexpectedly. Admission reports such a hold as `unmeasured` (#349).
 _UNMEASURED = frozenset({HEALTH_UNKNOWN, HEALTH_ERROR})
+
+
+def _queue_unmeasured(st: dict) -> bool:
+    """No measured queue: health not judged, or a healthy row with no metrics."""
+    if st.get("health") in _UNMEASURED:
+        return True
+    return st.get("health") == "ok" and st.get("metrics") is None
 
 
 def _status_readings(
@@ -4749,7 +4757,7 @@ def _status_rows(
         # total is flagged partial so /status never implies a lane is idle
         # when it is simply unmeasured.
         unknown = _metrics.unsupported_fields(metrics)
-        if "running" in unknown or "waiting" in unknown or st.get("health") in _UNMEASURED:
+        if "running" in unknown or "waiting" in unknown or _queue_unmeasured(st):
             busy_partial = True
         running += int(metrics.get("running", 0) or 0)
         waiting += int(metrics.get("waiting", 0) or 0)
@@ -4811,26 +4819,34 @@ def _status_proxied(
     mesh_snapshot: "RoutingSnapshot",
     replica_snapshot: ReplicaSnapshot | None,
 ) -> tuple[str, ...]:
-    """The ``proxied`` names: what a request here would be forwarded to the mesh for.
+    """The ``proxied`` names: spellings a request here would be forwarded to the mesh for.
 
     Feeds :func:`~lobes.gateway._mesh_routing.proxied_names` the same inputs
-    the forwarders use: each role's local fingerprint read from
-    *replica_snapshot* by backend name (:func:`_local_backend_fingerprint`),
-    each lane's checkpoint as its forwarder passes it, and the lanes and
-    decider domains served HERE (never forwarded) as *hosted*.
+    the request paths use: each role's and lane's local fingerprint read
+    from *replica_snapshot* by backend name (:func:`_local_backend_fingerprint`),
+    each lane's checkpoint as its path passes it. An embed/rerank lane hosted
+    here goes through the pool (:func:`_pool_selection`) and fails over to a
+    member, so it is a *pooled* lane; an stt lane or a decider domain hosted
+    here is always served here, so it is *hosted* and never listed.
     """
     from lobes.roles import ROLE_BACKEND
 
-    lanes: dict[str, str | None] = {lane.name: lane.catalog_id for lane in _lane_registry()}
-    lanes.update({lane.name: lane.catalog_id or None for lane in _stt_registry()})
-    hosted = set(lanes) & _hosted_roles(table)
+    here = _hosted_roles(table)
+    embed = {lane.name: lane.catalog_id for lane in _lane_registry()}
+    stt = {lane.name: lane.catalog_id or None for lane in _stt_registry()}
+    lanes = {name: cp for name, cp in {**embed, **stt}.items() if name not in here}
+    pooled = {name: cp for name, cp in embed.items() if name in here}
+    hosted = set(stt) & here
     if DECIDER_ROLE not in table.infeasible:
         hosted |= {decider_domain_key(d) for d in table.decider_domains}
+    backends = {**ROLE_BACKEND, **{name: name for name in pooled}}
     local = {
-        role: _local_backend_fingerprint(replica_snapshot, backend)
-        for role, backend in ROLE_BACKEND.items()
+        name: _local_backend_fingerprint(replica_snapshot, backend)
+        for name, backend in backends.items()
     }
-    return proxied_names(mesh_snapshot, lanes, local_fingerprints=local, hosted=hosted)
+    return proxied_names(
+        mesh_snapshot, lanes, local_fingerprints=local, hosted=hosted, pooled_lanes=pooled
+    )
 
 
 def _published_capacity(table: RoutingTable, cfg: ServerConfig, name: str) -> dict[str, float]:
