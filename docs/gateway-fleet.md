@@ -722,10 +722,11 @@ uses the plain commands.
 
 - Run every command on the machine whose gateway you upgrade, as the user
   who runs lobes there.
-- The deployment folder is `~/.lobes`. If the variable `LOBES_DIR` is set,
-  use its value everywhere this section says `~/.lobes`.
-- `PORT` below is the gateway port: the number after `VLLM_PORT=` in Step 3,
-  or `8000` when Step 3 prints nothing.
+- The deployment folder is `~/.lobes`. If `echo "${LOBES_DIR:-unset}"` prints
+  anything but `unset`, use what it prints everywhere this section says
+  `~/.lobes`.
+- `PORT` below is the gateway port: the number after `VLLM_PORT=` in Step 2,
+  or `8000` when Step 2 prints nothing.
 - Run the steps in order. If a step does not print what it says, stop and
   report what it printed.
 
@@ -735,14 +736,14 @@ uses the plain commands.
 
 Expected: `lobes 0.99.0`
 
-**Step 2.** `curl -s localhost:PORT/health`
-
-Expected: JSON containing `"version": "0.99.0"`
-
-**Step 3.** `grep '^VLLM_PORT=' ~/.lobes/.env`
+**Step 2.** `grep '^VLLM_PORT=' ~/.lobes/.env`
 
 Expected: one line such as `VLLM_PORT=8001`, or nothing (then PORT is
 8000).
+
+**Step 3.** `curl -s localhost:PORT/health`
+
+Expected: JSON containing `"version": "0.99.0"`
 
 **Keep what the way back needs.**
 
@@ -818,7 +819,9 @@ and go to Step R1.
 
 **Step 16.** `curl -s localhost:PORT/health`
 
-Expected: JSON containing `"version": "0.100.0"`
+Expected: JSON containing `"version": "0.100.0"`. If it still says
+`0.99.0`, or does not answer after 30 seconds, the upgrade did not take:
+report what it printed and go to Step R1.
 
 **Step 17.** `curl -s -o /dev/null -w '%{http_code} %{time_total}\n' localhost:PORT/status`
 
@@ -830,9 +833,13 @@ Expected: `200` and a time well under 1 second, for example
 Expected: four values: `True` or `False`; the reason (`None` when
 admitting); `10.0`; the `proxied` list (`None` on a gateway that is not
 in a mesh). In the first seconds after Step 15 you may see
-`False unmeasured`: wait 5 seconds and run it again. On a gateway that
+`False unmeasured`: wait 5 seconds and run it again. If it still says
+`unmeasured` one minute after Step 15, report what it printed and go to
+Step R1. On a gateway that
 hosts nothing and is in a mesh, the first value must now be `True` and the
-list must name what the mesh serves.
+list must name what the mesh serves; the mesh may need up to 3 minutes
+after Step 15 to check its members again, so if it is still `False` after
+3 minutes, report what it printed and go to Step R1.
 
 **Step 19.** `lobes doctor`
 
