@@ -812,8 +812,9 @@ Expected: the plan (what it would run). Nothing changes.
 **Step 15.** `lobes up gateway --build --apply`
 
 Expected: the gateway image is built and the gateway container is
-recreated. If the build fails, the old gateway keeps running: stop here
-and go to Step R1. When it succeeds, run `date` and write the time down:
+recreated. If the build fails, the old gateway keeps running: stop here,
+run Steps R1 and R2 only (they put the old pin back; the running gateway
+needs nothing more), and report what the build printed. When it succeeds, run `date` and write the time down:
 the waits below count from it.
 
 **Check the upgrade.**
