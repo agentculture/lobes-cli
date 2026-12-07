@@ -27,11 +27,15 @@ The rule, in reporting order:
 3. the pressure policy sheds a full-tier request → hold, ``shed:<signal>``
    (``swap``, ``thermal`` or ``iowait`` on ``/status``; the policy always names
    a signal today, and plain ``shed`` is kept for one that does not);
-4. no hosted backend is healthy (which includes a fleet with none) AND no
-   role or lane is servable by proxy → hold, ``unreachable`` (issue #349: a
-   role or lane a verified mesh member serves through this gateway is
-   capacity too, so a gateway that hosts nothing but forwards to the mesh
-   admits);
+4. no hosted backend is healthy (which includes a fleet with none) AND
+   nothing is forwarded to a verified mesh member (``proxied`` is empty) →
+   hold. The reason says whether that was measured: ``unmeasured`` when at
+   least one hosted backend has no fresh probe reading (``health:
+   "unknown"``: just after start, or its reading is older than
+   ``probe_max_age_s``), so it might be healthy; ``unreachable`` when every
+   hosted backend was measured and none is healthy, or there is none
+   (issue #349: a spelling forwarded to a verified mesh member is capacity
+   too, so a gateway that hosts nothing but forwards to the mesh admits);
 5. any backend reports requests waiting in its queue → hold, ``waiting``;
 6. otherwise → admit.
 
@@ -43,13 +47,20 @@ cannot see the queue of a backend that exports no in-flight counts
 (``busy.partial``).
 
 The honest limit (issue #349): ``admit`` is ONE answer for the whole gateway.
-It counts a hosted backend that answered its last probe, and a role or lane at
-least one verified mesh member serves through this gateway; it does not know
+It counts a hosted backend that answered its last probe, and a request
+spelling this gateway forwards to a verified mesh member; it does not know
 which role or lane a given caller needs. So it can say "send" while the one
 lane that caller needs is down (another lane keeps the gateway admitting), and
 the ``waiting`` rule sees only the queues of HOSTED backends, never a mesh
-member's queue. A caller that needs one lane reads ``proxied`` and the
-``backends`` rows of the same payload, or ``GET /capabilities``, for that lane.
+member's queue. A caller that needs one lane looks for that lane's exact
+request spelling in ``proxied`` (or a ``health: "ok"`` row in ``backends``).
+
+The second limit: a mesh member that has just died still counts. Routing
+learns of it the same way — its verified roles stay until the roster drops it
+after ``LOBES_MESH_MISSED_MAX`` heartbeat ticks without an announcement (one
+tick every ``LOBES_MESH_HEARTBEAT_S``; defaults 3 × 60 s), so for up to about
+3 minutes ``admit`` can be ``True`` (and requests are forwarded) while that
+member answers nothing.
 
 Stdlib only, pure: the caller supplies the clock reading.
 """
@@ -67,6 +78,7 @@ STALE_AFTER_S = 10.0
 REASON_SHED = "shed"
 REASON_WAITING = "waiting"
 REASON_UNREACHABLE = "unreachable"
+REASON_UNMEASURED = "unmeasured"
 REASON_STALE = "stale"
 REASON_NO_SAMPLE = "no-sample"
 
@@ -80,7 +92,14 @@ def rfc3339_utc(now: float) -> str:
 
 
 def _reason(
-    *, shed: bool, shed_signal: str, waiting: int, healthy: int | None, proxied: int, sample: str
+    *,
+    shed: bool,
+    shed_signal: str,
+    waiting: int,
+    healthy: int | None,
+    proxied: int,
+    unmeasured: int,
+    sample: str,
 ) -> str:
     """Why the gateway holds, or ``""`` when it admits. See the module docstring."""
     if sample in (REASON_NO_SAMPLE, REASON_STALE):
@@ -88,7 +107,7 @@ def _reason(
     if shed:
         return f"{REASON_SHED}:{shed_signal}" if shed_signal else REASON_SHED
     if healthy == 0 and proxied <= 0:
-        return REASON_UNREACHABLE
+        return REASON_UNMEASURED if unmeasured > 0 else REASON_UNREACHABLE
     if waiting > 0:
         return REASON_WAITING
     return ""
@@ -120,6 +139,7 @@ def admission(
     healthy: int | None = None,
     sampled_at: object = SAMPLE_TIME_UNKNOWN,
     proxied: int = 0,
+    unmeasured: int = 0,
 ) -> dict:
     """The ``/status`` admission fields for one computed status.
 
@@ -127,9 +147,11 @@ def admission(
     already makes for a full tier, *waiting* is the fleet's aggregate waiting
     count, *now* is the epoch-seconds instant the status was computed.
     *healthy* is how many HOSTED backends answered healthy (``None``: not
-    known). *proxied* is how many roles and lanes a verified mesh member
-    serves through this gateway (issue #349); either one above zero keeps
-    rule 4 from holding.
+    known). *proxied* is how many request spellings this gateway forwards
+    to a verified mesh member (issue #349, ``/status``'s ``proxied``); either one above zero keeps
+    rule 4 from holding. *unmeasured* is how many hosted backends have no
+    fresh reading; it only chooses rule 4's reason (``unmeasured`` rather
+    than ``unreachable``), never whether it holds.
     *sampled_at* is the epoch seconds of the sample the pressure reading came
     from, ``None`` when that reading is not a measurement, and left out when
     the caller cannot say.
@@ -141,6 +163,7 @@ def admission(
         waiting=waiting,
         healthy=healthy,
         proxied=proxied,
+        unmeasured=unmeasured,
         sample=sample,
     )
     fields: dict = {

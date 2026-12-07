@@ -8,13 +8,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Gateway `GET /status` carries `proxied` on a gateway with the mesh on (issue #349): the sorted names of the roles and lanes a verified mesh member serves through this gateway, read from the facts routing forwards on (a member in the live roster, a role its `/capabilities` probe verified, a specialist lane on its own checkpoint). Names only; no member origin or address. Absent with the mesh off.
-- Gateway `GET /status` backend rows carry `probed_at` (RFC 3339, UTC, when the row's probe finished; `null` before the first) and the payload carries `probe_max_age_s` (10.0). A row never probed, or older than that bound, reads `health: "unknown"` with `metrics: null`, is not counted healthy, and marks `busy.partial`.
+- Gateway `GET /status` carries `proxied` on a gateway with the mesh on (issue #349): the sorted request spellings this gateway would forward to a verified mesh member, each decided by the same placement its forwarder uses — a plain role only when a member agrees on its fingerprint (with this box's own, when it hosts the role), `<role>-<member>` for a member reachable only under that name, a specialist lane on its own checkpoint, and `decider:<domain>` when the domain is forwarded (not on a 409 conflict). Never `stt`/`tts` or `innereye`, never a lane or domain hosted here. Names only; no member origin or address. Absent with the mesh off.
+- Gateway `GET /status` backend rows carry `probed_at` (RFC 3339, UTC, when the row's probe finished; `null` before the first) and the payload carries `probe_max_age_s` (10.0).
+- Admission reason `unmeasured`: no hosted backend is healthy, at least one has no fresh reading, and nothing is forwarded to the mesh. Distinct from `unreachable` (measured and down).
+- `docs/gateway-fleet.md`: "Reading admit: for a caller" (what to request, a 1 s deadline, the decision table, examples) and "Rolling this change out to a gateway, and back".
+
+### Changed
+
+- Every hosted backend is now probed (`GET /health`, then `GET /metrics` when healthy) every 2 s for as long as the gateway runs, by one daemon thread per backend (`StatusProbeCache`, `lobes/gateway/_status_probes.py`). Before, backends were probed only when `/status` was read.
+- What callers and peers reading `/status` will notice:
+  - `admit` can be `false` with reason `unmeasured` for the first seconds after the gateway starts, and whenever a hosted row has no reading younger than 10 s.
+  - `health` has two new values: `unknown` (no fresh reading) and `error` (the probe itself failed unexpectedly). A reader comparing against `ok` reads both as not ready, as `ReplicaCache` on peers does. Both mark `busy.partial`.
+  - Readings, including the `metrics` a peer's `ReplicaCache` ranks by, may be up to 10 s old (normally about 2 s).
+  - `proxied` (and so `admit`) carries the mesh verification's staleness: a member that has just died still counts until the roster drops it, after `LOBES_MESH_MISSED_MAX` heartbeat ticks of `LOBES_MESH_HEARTBEAT_S` (defaults 3 × 60 s, up to about 3 minutes) — the same window routing has.
+- `lobes overview --live` names unmeasured backends as the cause of partial busy totals.
 
 ### Fixed
 
-- Gateway admission (issue #349): rule 4 no longer holds `unreachable` on a gateway that hosts no healthy backend but serves roles or lanes by proxy from verified mesh members; it holds only when no hosted backend is healthy AND nothing is servable by proxy. Every other rule (`no-sample`, `stale`, `shed:*`, `waiting`) and their order are unchanged. `admit` stays one answer for the whole gateway and can be true while the one lane a caller needs is down; documented in `lobes/gateway/_admission.py` and `docs/gateway-fleet.md`.
-- Gateway `GET /status` answers without waiting on a backend probe (issue #349): the running gateway reads each hosted backend from a background `StatusProbeCache` (`lobes/gateway/_status_probes.py`, one daemon thread per backend, 2 s interval, 3 s timeout), so one backend whose address drops packets no longer holds every `/status` for the 3 s probe timeout.
+- Gateway admission (issue #349): rule 4 no longer holds on a gateway that hosts no healthy backend but forwards to verified mesh members; it holds only when no hosted backend is healthy AND nothing is forwarded. Every other rule (`no-sample`, `stale`, `shed:*`, `waiting`) and their order are unchanged. `admit` stays one answer for the whole gateway and can be true while the one lane a caller needs is down; documented in `lobes/gateway/_admission.py` and `docs/gateway-fleet.md`.
+- Gateway `GET /status` answers without waiting on a backend probe (issue #349): one backend whose address drops packets no longer holds every `/status` for the 3 s probe timeout (measured on loopback with a backend that never answers: 3.0 s before, 0.001 s after).
+- A probe round that raises an unexpected exception records `health: "error"` and the thread keeps probing, so the row recovers when the backend does.
+- `lobes._metrics`: vLLM sums that overflow the float range (two finite `1e308` samples) no longer raise `OverflowError`; the field is omitted and named in `unsupported`.
 
 ## [0.99.0] - 2026-11-26
 

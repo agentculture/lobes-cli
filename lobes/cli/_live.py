@@ -90,6 +90,26 @@ def _backend_line(b: dict) -> str:
     return " · ".join(parts)
 
 
+# Rows /status could not measure (issue #349): no fresh probe, or a failed one.
+_UNMEASURED_HEALTH = ("unknown", "error")
+
+
+def _partial_note(backends: list, busy: dict) -> str:
+    """Why the busy totals are partial, or ``""`` when they are not.
+
+    Two causes, named apart: a backend whose engine exports no in-flight
+    counts, and a backend ``/status`` has no fresh reading of at all.
+    """
+    if not busy.get("partial"):
+        return ""
+    unmeasured = [
+        str(b.get("name", "?")) for b in backends if b.get("health") in _UNMEASURED_HEALTH
+    ]
+    if unmeasured:
+        return "    (partial — not measured right now: " + ", ".join(unmeasured) + ")"
+    return "    (partial — a backend does not report in-flight counts)"
+
+
 def fleet_sections(status: dict) -> list[dict]:
     """Live sections from a gateway ``/status`` payload (the fleet case)."""
     backends = status.get("backends") or []
@@ -115,12 +135,7 @@ def fleet_sections(status: dict) -> list[dict]:
             "title": "Busy",
             "items": [
                 f"running: {int(busy.get('running', 0))}    "
-                f"waiting: {int(busy.get('waiting', 0))}"
-                + (
-                    "    (partial — a backend does not report in-flight counts)"
-                    if busy.get("partial")
-                    else ""
-                )
+                f"waiting: {int(busy.get('waiting', 0))}" + _partial_note(backends, busy)
             ],
         },
         {

@@ -32,11 +32,26 @@ A healthy backend is re-read every ``interval`` seconds; a slow one at worst
 every ``interval + 2 × timeout`` (``/health`` and ``/metrics`` each time out),
 which is why the default bound sits above that.
 
+A probe that fails never ends its thread
+----------------------------------------
+A probe that raises at the socket (``OSError``, ``HTTPException``,
+``ValueError``) records ``health: "unreachable"``; any other exception records
+``health: "error"``. Either way the reading is stamped and the thread keeps
+probing, so a backend that recovers is read healthy again on the next round.
+
+Cost
+----
+Every hosted backend is probed (``GET /health``, then ``GET /metrics`` when
+healthy) every ``interval`` seconds for as long as the gateway runs, whether or
+not anyone reads ``/status``. Before issue #349 they were probed only when
+``/status`` was read.
+
 Stdlib only, like the rest of the gateway.
 """
 
 from __future__ import annotations
 
+import copy
 import http.client
 import threading
 import time
@@ -60,6 +75,8 @@ STATUS_PROBE_TIMEOUT_S = 3.0
 STATUS_PROBE_MAX_AGE_S = 10.0
 
 HEALTH_UNKNOWN = "unknown"
+HEALTH_UNREACHABLE = "unreachable"
+HEALTH_ERROR = "error"
 
 # The row key that carries when a reading's probe finished.
 PROBED_AT = "probed_at"
@@ -69,9 +86,14 @@ PROBED_AT = "probed_at"
 StatusProbe = Callable[..., dict]
 
 
+def _no_metrics(health: str) -> dict:
+    """A reading with *health* and no metrics."""
+    return {"health": health, "metrics": None}
+
+
 def unknown_reading(probed_at: float | None = None) -> dict:
     """The reading of a backend whose health was not measured recently enough."""
-    return {"health": HEALTH_UNKNOWN, "metrics": None, PROBED_AT: probed_at}
+    return {**_no_metrics(HEALTH_UNKNOWN), PROBED_AT: probed_at}
 
 
 class StatusProbeCache:
@@ -101,7 +123,11 @@ class StatusProbeCache:
         self._max_age = max_age
         self._clock = clock
         self._lock = threading.Lock()
+        # One stop event per start(): stop() sets the current one, and a later
+        # start() makes a new one, so threads still finishing a probe from an
+        # earlier generation exit on their own event and never block a restart.
         self._stop = threading.Event()
+        self._stop.set()
         self._threads: list[threading.Thread] = []
         # name -> (result, finished_at). A name absent here was never probed.
         self._value: dict[str, tuple[dict, float]] = {}
@@ -113,22 +139,26 @@ class StatusProbeCache:
         """The oldest reading :meth:`readings` still reports as measured, in seconds."""
         return self._max_age
 
-    def refresh_one(self, name: str) -> None:
-        """Probe backend *name* once, now, and store the result with its time.
-
-        A probe that fails at the socket level reads ``unreachable`` (the
-        default probe never raises; this guards an injected one). Any other
-        exception propagates: the backend's thread then ends and its reading
-        ages into ``unknown``, which is the truth about it.
-        """
-        base_url = self._targets[name]
+    def _probe_once(self, base_url: str) -> dict:
+        """One probe round's result. Never raises."""
         try:
-            result = self._probe(base_url, timeout=self._timeout)
+            return dict(self._probe(base_url, timeout=self._timeout))
         except (OSError, http.client.HTTPException, ValueError):
-            result = {"health": "unreachable", "metrics": None}
+            return _no_metrics(HEALTH_UNREACHABLE)
+        except Exception:  # nosec B110 — see below
+            # Deliberately broad, like ReplicaCache's refresh: an unexpected
+            # exception from one round (a parser bug on a strange /metrics
+            # body, say) must not end this backend's thread for the life of
+            # the process. The round is recorded as "error" — measured, and
+            # not healthy — and the next round probes again.
+            return _no_metrics(HEALTH_ERROR)
+
+    def refresh_one(self, name: str) -> None:
+        """Probe backend *name* once, now, and store the result with its time."""
+        result = self._probe_once(self._targets[name])
         finished = float(self._clock())
         with self._lock:
-            self._value[name] = (dict(result), finished)
+            self._value[name] = (result, finished)
 
     def readings(self, now: float) -> dict[str, dict]:
         """Every target's last reading as of *now*. Never probes, never blocks on one.
@@ -136,7 +166,8 @@ class StatusProbeCache:
         Each value is ``{health, metrics, probed_at}``; ``probed_at`` is the
         epoch seconds the probe finished, or ``None`` when it never ran. A
         reading older than :attr:`max_age`, or stamped after *now*, is
-        returned as ``health: "unknown"`` with ``metrics: None``.
+        returned as ``health: "unknown"`` with ``metrics: None``. Every value
+        is a deep copy: a reader that changes it cannot change the cache.
         """
         with self._lock:
             value = dict(self._value)
@@ -151,22 +182,26 @@ class StatusProbeCache:
             if age < 0 or age > self._max_age:
                 out[name] = unknown_reading(finished)
             else:
-                out[name] = {**result, PROBED_AT: finished}
+                out[name] = {**copy.deepcopy(result), PROBED_AT: finished}
         return out
 
-    def _loop(self, name: str) -> None:
+    def _loop(self, name: str, stop: threading.Event) -> None:
         self.refresh_one(name)
-        while not self._stop.wait(self._interval):
+        while not stop.wait(self._interval):
             self.refresh_one(name)
 
     def start(self) -> None:
-        """Start one daemon thread per backend (idempotent while they run)."""
-        if any(t.is_alive() for t in self._threads):
+        """Start one daemon thread per backend (a no-op while running, not stopped)."""
+        if not self._stop.is_set():
             return
-        self._stop.clear()
+        stop = threading.Event()
+        self._stop = stop
         self._threads = [
             threading.Thread(
-                target=self._loop, args=(name,), name=f"lobes-status-probe-{name}", daemon=True
+                target=self._loop,
+                args=(name, stop),
+                name=f"lobes-status-probe-{name}",
+                daemon=True,
             )
             for name in self._targets
         ]

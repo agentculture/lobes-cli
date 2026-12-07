@@ -28,7 +28,12 @@ import pytest
 from lobes.gateway import _admission as A
 from lobes.gateway import server as S
 from lobes.gateway._config import ServerConfig
-from lobes.gateway._mesh_routing import MemberInfo, RoutingSnapshot, proxied_names
+from lobes.gateway._mesh_routing import (
+    MemberInfo,
+    RoutingSnapshot,
+    build_snapshot,
+    proxied_names,
+)
 from lobes.gateway._routing import Backend, RoutingTable
 from lobes.gateway._status_probes import (
     HEALTH_UNKNOWN,
@@ -37,6 +42,7 @@ from lobes.gateway._status_probes import (
 )
 from lobes.gateway._tier_request import PressureCache
 from tests.test_mesh_lanes import LANE, ORIN, _orin_snapshot
+from tests.test_mesh_naming import _ann, _FakeRoster, _role
 
 _EPOCH = 1795694400.0
 _AT = "2026-11-26T12:00:00Z"
@@ -48,18 +54,21 @@ _CORTEX = "cortex"
 _EMBEDDER = "embedder"
 _UNREACHABLE = {"health": _DOWN, "metrics": None}
 _BACKEND = "primary"
+_LOOPBACK = "127.0.0.1"
+_GENERATE = "generate"
+_THOR_NAME = "thor"
 _BASE_URL = "http://p:8000"
 _THOR = "http://thor:8000"
 _TARGETS = {_BACKEND: _BASE_URL}
 
 
 def _cfg() -> ServerConfig:
-    return ServerConfig(host="127.0.0.1", port=8000, connect_timeout=1.0, read_timeout=1.0)
+    return ServerConfig(host=_LOOPBACK, port=8000, connect_timeout=1.0, read_timeout=1.0)
 
 
 def _table(base_url: str = _BASE_URL) -> RoutingTable:
     return RoutingTable(
-        backends=(Backend(_BACKEND, base_url, "P", "generate"),),
+        backends=(Backend(_BACKEND, base_url, "P", _GENERATE),),
         default_model="P",
         aliases={},
     )
@@ -78,7 +87,7 @@ def _up(waiting: int = 0):
 
 def _member(roles=(_CORTEX,), *, verified=True, probed=True) -> MemberInfo:
     return MemberInfo(
-        name="thor",
+        name=_THOR_NAME,
         origin=_THOR,
         announced_roles=tuple(roles),
         verified_roles=tuple(roles) if verified else (),
@@ -89,6 +98,17 @@ def _member(roles=(_CORTEX,), *, verified=True, probed=True) -> MemberInfo:
 
 def _snapshot(*members: MemberInfo) -> RoutingSnapshot:
     return RoutingSnapshot(members=tuple(members), announcements=())
+
+
+def _good(roles=(_CORTEX,)) -> RoutingSnapshot:
+    """One member, announced and verified for *roles* with a full fingerprint."""
+    roster = _FakeRoster([(_THOR_NAME, _THOR, 1.0)])
+    ann = _ann(_THOR_NAME, _THOR, {role: _role(role) for role in roles})
+    return build_snapshot(
+        roster,
+        announcements={_THOR: ann},
+        verified_roles={_THOR: frozenset(roles)},
+    )
 
 
 def _status(snapshot, *, probe=_down, pressure=_CALM, waiting=None, **kw) -> dict:
@@ -132,7 +152,21 @@ def test_no_mesh_counts_nothing() -> None:
 
 
 def test_a_verified_member_role_counts() -> None:
-    assert proxied_names(_snapshot(_member(("worker", _CORTEX))), {}) == (_CORTEX, "worker")
+    assert proxied_names(_good(("worker", _CORTEX)), {}) == (_CORTEX, "worker")
+
+
+def test_a_member_with_no_announced_fingerprint_counts_only_by_its_member_name() -> None:
+    """No fingerprint (a private role) is never plain: only ``cortex-thor`` is forwarded."""
+    assert proxied_names(_snapshot(_member()), {}) == ("cortex-thor",)
+
+
+def test_a_role_no_forwarder_knows_never_counts() -> None:
+    assert proxied_names(_snapshot(_member(("stt", "tts", "decider", "nonsense"))), {}) == ()
+
+
+def test_a_lane_or_domain_hosted_here_never_counts() -> None:
+    names = proxied_names(_orin_snapshot(), {LANE.name: LANE.catalog_id}, hosted={LANE.name})
+    assert LANE.name not in names
 
 
 def test_a_probed_but_unverified_member_counts_nothing() -> None:
@@ -165,18 +199,18 @@ def test_a_lane_name_without_an_announcement_does_not_count() -> None:
 
 
 def test_a_proxy_only_gateway_admits() -> None:
-    payload = _status(_snapshot(_member((_CORTEX, _EMBEDDER))))
+    payload = _status(_good((_CORTEX, _EMBEDDER)))
     assert payload["backends"][0]["health"] == _DOWN
     assert payload["admit"] is True
     assert "reason" not in payload
 
 
 def test_the_payload_names_what_was_counted() -> None:
-    assert _status(_snapshot(_member((_CORTEX, _EMBEDDER))))["proxied"] == [_CORTEX, _EMBEDDER]
+    assert _status(_good((_CORTEX, _EMBEDDER)))["proxied"] == [_CORTEX, _EMBEDDER]
 
 
 def test_the_payload_carries_no_member_address() -> None:
-    assert _THOR not in json.dumps(_status(_snapshot(_member())))
+    assert _THOR not in json.dumps(_status(_good()))
 
 
 def test_a_proxied_lane_reaches_the_payload() -> None:
@@ -212,11 +246,11 @@ def test_a_healthy_hosted_backend_is_unchanged_without_a_mesh() -> None:
     ],
 )
 def test_every_other_rule_still_holds_with_proxy_capacity(kw: dict, reason: str) -> None:
-    assert _status(_snapshot(_member()), **kw)["reason"] == reason
+    assert _status(_good(), **kw)["reason"] == reason
 
 
 def test_a_missing_sample_is_still_reported_before_a_shed() -> None:
-    payload = _status(_snapshot(_member()), pressure=_HIGH_SWAP, sampled_at=None)
+    payload = _status(_good(), pressure=_HIGH_SWAP, sampled_at=None)
     assert payload["reason"] == A.REASON_NO_SAMPLE
 
 
@@ -323,7 +357,7 @@ def test_a_stale_cached_probe_is_not_healthy() -> None:
     cache.refresh_one(_BACKEND)
     payload = _cached_status(cache, _EPOCH + STATUS_PROBE_MAX_AGE_S + 1)
     assert payload["backends"][0]["health"] == HEALTH_UNKNOWN
-    assert payload["reason"] == A.REASON_UNREACHABLE
+    assert payload["reason"] == A.REASON_UNMEASURED
 
 
 def test_an_unknown_row_marks_the_busy_total_partial() -> None:
@@ -331,7 +365,7 @@ def test_an_unknown_row_marks_the_busy_total_partial() -> None:
 
 
 def test_a_stale_cached_probe_still_admits_on_proxy_capacity() -> None:
-    payload = _cached_status(_cache(), _EPOCH, _snapshot(_member()))
+    payload = _cached_status(_cache(), _EPOCH, _good())
     assert payload["admit"] is True
 
 
@@ -351,10 +385,12 @@ class _BlockingProbe:
     def __init__(self) -> None:
         self.release = threading.Event()
         self.entered = threading.Event()
+        self.returned = threading.Event()
 
     def __call__(self, base_url, *, timeout):  # noqa: ARG002
         self.entered.set()
         self.release.wait(30)
+        self.returned.set()
         return dict(_UNREACHABLE)
 
 
@@ -375,24 +411,25 @@ def test_get_status_answers_while_a_backend_probe_hangs() -> None:
     cache = StatusProbeCache(_TARGETS, probe=probe, interval=60)
     pressure = PressureCache(sampler=lambda: dict(_CALM), start=False)
     handler = S._make_handler(_table(), _cfg(), pressure_cache=pressure, status_probe_cache=cache)
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    httpd = ThreadingHTTPServer((_LOOPBACK, 0), handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     host, port = httpd.server_address
-    elapsed: list[float] = []
+    answers: list[dict] = []
     try:
         assert probe.entered.wait(5)
         for _ in range(3):  # every read, not only the first
-            started = time.monotonic()
             with urllib.request.urlopen(f"http://{host}:{port}/status", timeout=10) as resp:
-                payload = json.loads(resp.read())
-            elapsed.append(time.monotonic() - started)
+                answers.append(json.loads(resp.read()))
+        # The proof needs no clock: every answer arrived while the probe was
+        # still blocked, because only this test releases it, and only now.
+        still_blocked = not probe.returned.is_set()
     finally:
         probe.release.set()
         cache.stop()
         httpd.shutdown()
         httpd.server_close()
-    assert max(elapsed) < 1.0  # the probe is still hanging; the answer did not wait
-    assert payload["backends"][0]["health"] == HEALTH_UNKNOWN
+    assert still_blocked
+    assert [a["backends"][0]["health"] for a in answers] == [HEALTH_UNKNOWN] * 3
 
 
 def test_make_handler_binds_the_status_probe_cache() -> None:
@@ -407,8 +444,12 @@ def test_a_handler_without_a_cache_probes_inline() -> None:
 def test_a_reader_mutating_a_reading_cannot_change_the_cache() -> None:
     cache = _cache()
     cache.refresh_one(_BACKEND)
-    cache.readings(_EPOCH)[_BACKEND]["health"] = "tampered"
-    assert cache.readings(_EPOCH)[_BACKEND]["health"] == _OK
+    reading = cache.readings(_EPOCH)[_BACKEND]
+    reading["health"] = "tampered"
+    reading["metrics"]["waiting"] = 99
+    again = cache.readings(_EPOCH)[_BACKEND]
+    assert again["health"] == _OK
+    assert again["metrics"]["waiting"] == 0
 
 
 def test_a_row_never_probed_says_so() -> None:
@@ -443,3 +484,181 @@ def test_the_thread_probes_again_every_interval() -> None:
         assert again.wait(5)
     finally:
         cache.stop()
+
+
+# --- review of 5aa6442 -------------------------------------------------------
+
+
+def test_rule_names_an_unmeasured_hold_apart_from_an_unreachable_one() -> None:
+    out = A.admission(
+        shed=False, shed_signal="", waiting=0, now=_EPOCH, healthy=0, proxied=0, unmeasured=1
+    )
+    assert out["reason"] == A.REASON_UNMEASURED
+
+
+def test_rule_unmeasured_never_admits_or_holds_by_itself() -> None:
+    out = A.admission(
+        shed=False, shed_signal="", waiting=0, now=_EPOCH, healthy=1, proxied=0, unmeasured=3
+    )
+    assert out["admit"] is True
+
+
+def test_just_after_start_the_hold_says_unmeasured() -> None:
+    assert _cached_status(_cache(), _EPOCH)["reason"] == A.REASON_UNMEASURED
+
+
+def test_a_measured_down_backend_with_an_unmeasured_one_says_unmeasured() -> None:
+    cache = StatusProbeCache(
+        {_BACKEND: _BASE_URL, "second": "http://q:8000"}, probe=_down, clock=_Clock(), start=False
+    )
+    cache.refresh_one(_BACKEND)
+    table = RoutingTable(
+        backends=(
+            Backend(_BACKEND, _BASE_URL, "P", _GENERATE),
+            Backend("second", "http://q:8000", "Q", _GENERATE),
+        ),
+        default_model="P",
+        aliases={},
+    )
+    payload = S.fleet_status_payload(
+        table, _cfg(), dict(_CALM), clock=lambda: _EPOCH, sampled_at=_EPOCH, probe_cache=cache
+    )
+    assert payload["reason"] == A.REASON_UNMEASURED
+
+
+def test_a_forward_clock_step_ages_a_reading_into_unknown() -> None:
+    clock = _Clock()
+    cache = _cache(clock=clock)
+    cache.refresh_one(_BACKEND)
+    clock.now += 3600  # the wall clock jumps an hour ahead
+    assert cache.readings(clock.now)[_BACKEND]["health"] == HEALTH_UNKNOWN
+
+
+class _FailsOnce:
+    def __init__(self, exc: BaseException) -> None:
+        self.exc = exc
+        self.calls = 0
+
+    def __call__(self, base_url, *, timeout):  # noqa: ARG002
+        self.calls += 1
+        if self.calls == 1:
+            raise self.exc
+        return {"health": _OK, "metrics": {"running": 0, "waiting": 0}}
+
+
+@pytest.mark.parametrize("exc", [KeyError("running"), OverflowError("int too large")])
+def test_an_unexpected_probe_error_is_recorded_and_the_row_recovers(exc) -> None:
+    cache = _cache(_FailsOnce(exc))
+    cache.refresh_one(_BACKEND)
+    assert cache.readings(_EPOCH)[_BACKEND]["health"] == "error"
+    cache.refresh_one(_BACKEND)
+    assert cache.readings(_EPOCH)[_BACKEND]["health"] == _OK
+
+
+def test_the_probe_thread_survives_an_unexpected_error() -> None:
+    probe = _FailsOnce(KeyError("running"))
+    recovered = threading.Event()
+
+    def watching(base_url, *, timeout):
+        result = probe(base_url, timeout=timeout)
+        recovered.set()
+        return result
+
+    cache = StatusProbeCache(_TARGETS, probe=watching, interval=0.01)
+    try:
+        assert recovered.wait(5)
+    finally:
+        cache.stop()
+    assert probe.calls >= 2
+
+
+def test_an_error_row_is_not_healthy_and_marks_partial() -> None:
+    cache = _cache(_FailsOnce(KeyError("x")))
+    cache.refresh_one(_BACKEND)
+    payload = _cached_status(cache, _EPOCH)
+    assert payload["reason"] == A.REASON_UNREACHABLE
+    assert payload["busy"]["partial"] is True
+
+
+def test_stop_then_start_with_a_probe_in_flight_starts_again() -> None:
+    probe = _BlockingProbe()
+    cache = StatusProbeCache(_TARGETS, probe=probe, interval=60)
+    try:
+        assert probe.entered.wait(5)
+        old = list(cache._threads)
+        cache.stop()
+        cache.start()  # the old thread is still inside its probe
+        assert cache._threads != old
+        assert all(t.is_alive() for t in cache._threads)
+    finally:
+        probe.release.set()
+        cache.stop()
+
+
+def test_an_stt_lane_forwarded_to_a_member_is_listed() -> None:
+    from tests.test_mesh_stt_lanes import _thor_snapshot
+
+    snap = _thor_snapshot()
+    names = S._status_proxied(_table(), snap, None)
+    assert "stt-he" in names
+
+
+def test_get_status_with_a_mesh_holder_admits_on_proxy_capacity() -> None:
+    from lobes.gateway._mesh_routing import MeshRoutingView
+
+    class _Holder:
+        def current(self):
+            return MeshRoutingView(snapshot=_good(), peer_states={})
+
+    pressure = PressureCache(sampler=lambda: dict(_CALM), start=False)
+    handler = S._make_handler(
+        _table(),
+        _cfg(),
+        pressure_cache=pressure,
+        status_probe_cache=StatusProbeCache(_TARGETS, probe=_down, interval=60),
+        mesh_snapshot_holder=_Holder(),
+    )
+    httpd = ThreadingHTTPServer((_LOOPBACK, 0), handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    host, port = httpd.server_address
+    try:
+        with urllib.request.urlopen(f"http://{host}:{port}/status", timeout=10) as resp:
+            payload = json.loads(resp.read())
+    finally:
+        handler.status_probe_cache.stop()
+        httpd.shutdown()
+        httpd.server_close()
+    assert payload["proxied"] == [_CORTEX]
+    assert payload["admit"] is True
+
+
+def test_metric_sums_past_the_float_range_do_not_raise() -> None:
+    """Two finite 1e308 samples sum to inf; int(inf) used to raise OverflowError."""
+    from lobes import _metrics
+
+    text = (
+        'vllm:num_requests_running{engine="0"} 1e308\n'
+        'vllm:num_requests_running{engine="1"} 1e308\n'
+        "vllm:num_requests_waiting 2\n"
+    )
+    parsed = _metrics.parse_metrics(text)
+    assert "running" not in parsed
+    assert parsed["unsupported"] == ["running"]
+    assert parsed["waiting"] == 2
+
+
+def test_a_sane_vllm_scrape_keeps_its_historical_shape() -> None:
+    from lobes import _metrics
+
+    assert "unsupported" not in _metrics.parse_metrics("vllm:num_requests_running 1\n")
+
+
+def test_overview_names_unmeasured_rows_as_the_cause_of_partial() -> None:
+    from lobes.cli._live import fleet_sections
+
+    status = {
+        "backends": [{"name": _BACKEND, "health": HEALTH_UNKNOWN, "metrics": None}],
+        "busy": {"running": 0, "waiting": 0, "partial": True},
+    }
+    busy = next(s for s in fleet_sections(status) if s["title"] == "Busy")
+    assert f"not measured right now: {_BACKEND}" in busy["items"][0]

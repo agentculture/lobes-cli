@@ -186,6 +186,7 @@ from lobes.gateway._selection import (
     selection_wait,
 )
 from lobes.gateway._status_probes import (
+    HEALTH_ERROR,
     HEALTH_UNKNOWN,
     PROBED_AT,
     StatusProbeCache,
@@ -4609,6 +4610,7 @@ def fleet_status_payload(
     pooled: bool = False,
     probe_cache: StatusProbeCache | None = None,
     mesh_snapshot: "RoutingSnapshot | None" = None,
+    replica_snapshot: ReplicaSnapshot | None = None,
 ) -> dict:
     """Live status for every backend + an aggregate busy count + the endpoint list.
 
@@ -4620,8 +4622,9 @@ def fleet_status_payload(
     finished; ``None`` if it never ran), and the payload carries
     ``probe_max_age_s``: a row older than that, or never probed, reads
     ``health: "unknown"`` with ``metrics: None`` — never a health that was
-    not measured. Without a cache (the unit and offline paths) backends are
-    probed inline **in parallel** with a bounded timeout, as before.
+    not measured. Without a cache backends are probed inline **in parallel**
+    with a bounded timeout, as before; only a hand-built handler (the unit
+    suites) has no cache, since :func:`serve` always wires one.
     ``base_url`` is intentionally **not** in the payload — those are
     internal-only routing details and ``/status`` may be reached over a
     public tunnel.
@@ -4645,16 +4648,19 @@ def fleet_status_payload(
     SUCCEEDED (``PressureCache.sampled_at()``; ``None`` = never): ``at`` then
     carries that instant, and a missing or stale sample holds admission rather
     than reporting the zero baseline as an idle box. A fleet with no healthy
-    hosted backend and nothing servable by proxy holds as well. *pooled* says
+    hosted backend and nothing forwarded to the mesh holds as well
+    (``unreachable``, or ``unmeasured`` while a hosted row has no fresh
+    reading). *pooled* says
     whether a full-tier request is pooled here, exactly as the request path
     tells :func:`decide`: a pooled box is not shed on iowait alone, so
     ``/status`` must not hold on it.
 
     Proxy capacity (issue #349): with a *mesh_snapshot* the payload carries
-    ``proxied``, the sorted NAMES of the roles and lanes a verified mesh
-    member serves through this gateway
-    (:func:`~lobes.gateway._mesh_routing.proxied_names` — no origin, no
-    address), and admission counts them as capacity. ``admit`` stays one
+    ``proxied``, the sorted request spellings this gateway would forward to
+    a verified mesh member (:func:`_status_proxied`, decided by the same
+    placement the forwarders use, with *replica_snapshot* supplying this
+    box's own fingerprints — no origin, no address), and admission counts
+    them as capacity. ``admit`` stays one
     answer for the whole gateway: it can admit while the one lane a caller
     needs is down (see :mod:`lobes.gateway._admission`).
 
@@ -4683,7 +4689,7 @@ def fleet_status_payload(
         payload["probe_max_age_s"] = probe_cache.max_age
     proxied: tuple[str, ...] = ()
     if mesh_snapshot is not None:
-        proxied = proxied_names(mesh_snapshot, _status_lane_checkpoints())
+        proxied = _status_proxied(table, mesh_snapshot, replica_snapshot)
         payload["proxied"] = list(proxied)
     if pressure is not None:
         block, d = _status_pressure_block(pressure, pooled)
@@ -4697,9 +4703,14 @@ def fleet_status_payload(
                 healthy=sum(1 for row in backends if row["health"] == "ok"),
                 sampled_at=sampled_at,
                 proxied=len(proxied),
+                unmeasured=sum(1 for row in backends if row["health"] == HEALTH_UNKNOWN),
             )
         )
     return payload
+
+
+# A row whose queue was not measured: no fresh reading, or the probe failed.
+_UNMEASURED = frozenset({HEALTH_UNKNOWN, HEALTH_ERROR})
 
 
 def _status_readings(
@@ -4732,12 +4743,13 @@ def _status_rows(
     for b, st in zip(members, results):
         metrics = st.get("metrics") or {}
         # A non-vLLM engine may not export in-flight counts at all (see
-        # lobes._metrics), and a backend whose reading is unknown (#349) was
-        # not measured at all. Neither may silently contribute 0 to the fleet
-        # aggregate — the total is flagged partial so /status never implies a
-        # lane is idle when it is simply unmeasured.
+        # lobes._metrics), and a backend whose reading is unknown or whose
+        # probe failed unexpectedly (#349) has no measured queue at all.
+        # Neither may silently contribute 0 to the fleet aggregate — the
+        # total is flagged partial so /status never implies a lane is idle
+        # when it is simply unmeasured.
         unknown = _metrics.unsupported_fields(metrics)
-        if "running" in unknown or "waiting" in unknown or st.get("health") == HEALTH_UNKNOWN:
+        if "running" in unknown or "waiting" in unknown or st.get("health") in _UNMEASURED:
             busy_partial = True
         running += int(metrics.get("running", 0) or 0)
         waiting += int(metrics.get("waiting", 0) or 0)
@@ -4794,16 +4806,31 @@ def _status_pressure_block(pressure: dict, pooled: bool) -> tuple[dict, dict]:
     return block, d
 
 
-def _status_lane_checkpoints() -> dict[str, str | None]:
-    """Lane name -> the checkpoint its mesh forwarder requires (``None``: any).
+def _status_proxied(
+    table: RoutingTable,
+    mesh_snapshot: "RoutingSnapshot",
+    replica_snapshot: ReplicaSnapshot | None,
+) -> tuple[str, ...]:
+    """The ``proxied`` names: what a request here would be forwarded to the mesh for.
 
-    The same values the forwarders pass to
-    :func:`~lobes.gateway._mesh_routing.lane_placement`: an embed/rerank
-    lane's catalog id, an stt lane's catalog id or ``None`` when unpinned.
+    Feeds :func:`~lobes.gateway._mesh_routing.proxied_names` the same inputs
+    the forwarders use: each role's local fingerprint read from
+    *replica_snapshot* by backend name (:func:`_local_backend_fingerprint`),
+    each lane's checkpoint as its forwarder passes it, and the lanes and
+    decider domains served HERE (never forwarded) as *hosted*.
     """
+    from lobes.roles import ROLE_BACKEND
+
     lanes: dict[str, str | None] = {lane.name: lane.catalog_id for lane in _lane_registry()}
     lanes.update({lane.name: lane.catalog_id or None for lane in _stt_registry()})
-    return lanes
+    hosted = set(lanes) & _hosted_roles(table)
+    if DECIDER_ROLE not in table.infeasible:
+        hosted |= {decider_domain_key(d) for d in table.decider_domains}
+    local = {
+        role: _local_backend_fingerprint(replica_snapshot, backend)
+        for role, backend in ROLE_BACKEND.items()
+    }
+    return proxied_names(mesh_snapshot, lanes, local_fingerprints=local, hosted=hosted)
 
 
 def _published_capacity(table: RoutingTable, cfg: ServerConfig, name: str) -> dict[str, float]:
@@ -6032,6 +6059,7 @@ class _Handler(BaseHTTPRequestHandler):
                     ),
                     probe_cache=self.status_probe_cache,
                     mesh_snapshot=mesh_snapshot,
+                    replica_snapshot=self.replica_snapshot,
                 ),
             )
         elif route == "/v1/models":

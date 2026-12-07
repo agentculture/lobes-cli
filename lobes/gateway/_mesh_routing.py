@@ -1100,39 +1100,74 @@ def lane_placement(snapshot: RoutingSnapshot, lane: str, served_id: str | None) 
 def proxied_names(
     snapshot: RoutingSnapshot | None,
     lanes: Mapping[str, str | None],
+    *,
+    local_fingerprints: "Mapping[str, ReplicaFingerprint | None] | None" = None,
+    hosted: Collection[str] = (),
 ) -> tuple[str, ...]:
-    """Roles and lanes at least one verified mesh member serves through this gateway.
+    """The request spellings this gateway forwards to a verified mesh member.
 
-    The admission signal's proxy capacity (issue #349), read from the SAME
-    facts routing forwards on, never a second notion of "verified": a member
-    in *snapshot* is in the live roster (a silent one was evicted by the
-    roster's tick), and a name in its ``verified_roles`` passed the
-    ``/capabilities`` verification probe (identical fingerprint and ready).
-    A role is servable when any member verifies it — :func:`compute_role_placement`
-    exposes every such member, plain or as a ``{role}-{member}`` lane. A
-    specialist lane (*lanes*: lane name -> pinned checkpoint, ``None`` for an
-    unpinned one) is servable only when :func:`lane_placement` finds a plain
-    origin on the lane's own checkpoint, exactly as the lane forwarders
-    require. Roles in ``MESH_UNFORWARDABLE_ROLES`` are never forwarded, so
-    never counted. Names only, sorted: no origin or address leaves here.
+    The admission signal's proxy capacity (issue #349). Every spelling is
+    decided by the SAME placement function the matching forwarder calls, so
+    a name is listed only when a request for it would be forwarded:
+
+    * a **role** (a key of ``lobes.roles.ROLE_BACKEND`` reached by
+      ``model``): the plain role name when
+      :func:`compute_role_placement` — given this box's own fingerprint for
+      the role in *local_fingerprints*, exactly as the forwarders pass it —
+      has a ``plain_origins`` entry; plus every ``{role}-{member}`` name in
+      its ``suffixed`` lanes (a member whose fingerprint disagrees is
+      reachable only by that name; a plain request for the role then gets
+      404 ``role_infeasible``, so the plain name is NOT listed);
+    * a **specialist lane** (*lanes*: lane name -> pinned checkpoint,
+      ``None`` for an unpinned one): its name when :func:`lane_placement`
+      has a plain origin on that checkpoint;
+    * a **decider domain** key ``decider:<domain>`` (the ``X-Lobes-Model``
+      spelling on ``POST /v1/systemone``): when
+      :func:`decider_domain_placement` says ``forward`` (a conflict is 409,
+      never forwarded).
+
+    Never listed: a name in *hosted* (a lane or decider domain served on
+    this box, which its forwarder never sends away), the path-routed roles
+    in ``lobes.roles.MEMBER_LANE_EXCLUDED_ROLES`` (``stt``/``tts`` audio
+    POSTs are not forwarded over the mesh; ``decider`` is reached only by
+    domain; ``innereye`` never), and any name no forwarder knows.
+
+    "Verified" and "live" are routing's own: a member in *snapshot* is in
+    the roster (the heartbeat tick evicts a silent member) and its
+    ``verified_roles`` passed the ``/capabilities`` verification. A member
+    that has just died keeps both until then — the same window routing has.
+    Names only, sorted: no origin or address leaves here.
     """
     if snapshot is None:
         return ()
-    from lobes.roles import MESH_UNFORWARDABLE_ROLES
+    local = local_fingerprints or {}
+    verified = {role for member in snapshot.members for role in member.verified_roles}
+    names: set[str] = set()
+    for name in verified - set(hosted):
+        names.update(_forwarded_spellings(snapshot, name, lanes, local))
+    return tuple(sorted(names))
 
-    verified = {
-        role
-        for member in snapshot.members
-        for role in member.verified_roles
-        if role not in MESH_UNFORWARDABLE_ROLES
-    }
-    return tuple(
-        sorted(
-            name
-            for name in verified
-            if name not in lanes or lane_placement(snapshot, name, lanes[name]).plain_origins
-        )
-    )
+
+def _forwarded_spellings(
+    snapshot: RoutingSnapshot,
+    name: str,
+    lanes: Mapping[str, str | None],
+    local: "Mapping[str, ReplicaFingerprint | None]",
+) -> tuple[str, ...]:
+    """The spellings verified name *name* is forwarded under. See :func:`proxied_names`."""
+    from lobes.gateway._routing import decider_domain_of_key
+    from lobes.roles import MEMBER_LANE_EXCLUDED_ROLES, ROLE_BACKEND
+
+    if name in lanes:
+        return (name,) if lane_placement(snapshot, name, lanes[name]).plain_origins else ()
+    domain = decider_domain_of_key(name)
+    if domain is not None:
+        return (name,) if decider_domain_placement(snapshot, domain).kind == "forward" else ()
+    if name not in ROLE_BACKEND or name in MEMBER_LANE_EXCLUDED_ROLES:
+        return ()
+    placement = compute_role_placement(snapshot, name, local_fingerprint=local.get(name))
+    plain = (name,) if placement.plain_origins else ()
+    return plain + placement.suffixed_names()
 
 
 def member_name_for_origin(snapshot: RoutingSnapshot, origin: str) -> str:

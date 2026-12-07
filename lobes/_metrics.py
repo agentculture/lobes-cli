@@ -137,16 +137,25 @@ def _parse_vllm(samples: list) -> dict:
         elif name == _SUCCESS:
             reason = _label(labels, "finished_reason") or "?"
             by_reason[reason] = by_reason.get(reason, 0.0) + val
-    out = {
-        "running": int(sums["running"]),
-        "waiting": int(sums["waiting"]),
-        "prompt_tokens": int(sums["prompt_tokens"]),
-        "generation_tokens": int(sums["generation_tokens"]),
-        "requests_succeeded": int(sum(by_reason.values())),
-        "by_finish_reason": {k: int(v) for k, v in by_reason.items() if v},
+    counts = {
+        "running": sums["running"],
+        "waiting": sums["waiting"],
+        "prompt_tokens": sums["prompt_tokens"],
+        "generation_tokens": sums["generation_tokens"],
+        "requests_succeeded": sum(by_reason.values()),
     }
+    out: dict = {field: int(v) for field, v in counts.items() if math.isfinite(v)}
+    out["by_finish_reason"] = {k: int(v) for k, v in by_reason.items() if v and math.isfinite(v)}
     if kv is not None:
         out["kv_cache_usage"] = round(kv, 3)
+    # Finite samples can still SUM past the float range (issue #349: two 1e308
+    # samples make inf, and int(inf) raised OverflowError out of the probe).
+    # Such a total is not a measurement: its key is omitted and named in
+    # ``unsupported``, the same honesty rule the other engines follow. A sane
+    # scrape never takes this branch, so the historical vLLM shape is unchanged.
+    overflowed = [field for field, v in counts.items() if not math.isfinite(v)]
+    if overflowed:
+        out["unsupported"] = overflowed
     return out
 
 
