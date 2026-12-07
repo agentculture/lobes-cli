@@ -1097,6 +1097,44 @@ def lane_placement(snapshot: RoutingSnapshot, lane: str, served_id: str | None) 
     return RolePlacement(role=lane, plain_origins=plain, suffixed=(), pending_origins=pending)
 
 
+def proxied_names(
+    snapshot: RoutingSnapshot | None,
+    lanes: Mapping[str, str | None],
+) -> tuple[str, ...]:
+    """Roles and lanes at least one verified mesh member serves through this gateway.
+
+    The admission signal's proxy capacity (issue #349), read from the SAME
+    facts routing forwards on, never a second notion of "verified": a member
+    in *snapshot* is in the live roster (a silent one was evicted by the
+    roster's tick), and a name in its ``verified_roles`` passed the
+    ``/capabilities`` verification probe (identical fingerprint and ready).
+    A role is servable when any member verifies it — :func:`compute_role_placement`
+    exposes every such member, plain or as a ``{role}-{member}`` lane. A
+    specialist lane (*lanes*: lane name -> pinned checkpoint, ``None`` for an
+    unpinned one) is servable only when :func:`lane_placement` finds a plain
+    origin on the lane's own checkpoint, exactly as the lane forwarders
+    require. Roles in ``MESH_UNFORWARDABLE_ROLES`` are never forwarded, so
+    never counted. Names only, sorted: no origin or address leaves here.
+    """
+    if snapshot is None:
+        return ()
+    from lobes.roles import MESH_UNFORWARDABLE_ROLES
+
+    verified = {
+        role
+        for member in snapshot.members
+        for role in member.verified_roles
+        if role not in MESH_UNFORWARDABLE_ROLES
+    }
+    return tuple(
+        sorted(
+            name
+            for name in verified
+            if name not in lanes or lane_placement(snapshot, name, lanes[name]).plain_origins
+        )
+    )
+
+
 def member_name_for_origin(snapshot: RoutingSnapshot, origin: str) -> str:
     """The roster name of the member at *origin*, or *origin* itself."""
     return next((m.name for m in snapshot.members if m.origin == origin), origin)

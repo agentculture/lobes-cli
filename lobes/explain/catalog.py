@@ -346,7 +346,12 @@ honour `429` + `Retry-After` and retry with backoff. `X-Lobes-Override: true`
 forces the requested tier (served, not shed). `lobes status --pressure` and the
 gateway `GET /status` (`pressure` block) report the current busy state. `GET
 /status` also answers "start new work now?" directly: top-level `admit`
-(bool), `at` (RFC 3339, UTC), `stale_after_s`, and `reason` on a hold.
+(bool), `at` (RFC 3339, UTC), `stale_after_s`, and `reason` on a hold. A role
+or lane a verified mesh member serves through the gateway counts as capacity
+(top-level `proxied` names them), so a proxy-only gateway admits; `admit` is
+one answer for the whole gateway and can be `true` while the one lane a caller
+needs is down. Backend rows are background readings (`probed_at`; older than
+`probe_max_age_s` reads `health: "unknown"`), so `/status` answers at once.
 
 ## Force-strict tool calling (opt-in, colleague#320)
 

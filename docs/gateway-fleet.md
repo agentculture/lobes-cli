@@ -434,12 +434,26 @@ A pure-stdlib (`http.server` + `http.client`, no third-party deps) reverse proxy
   `/status` (the live fleet aggregate — see below).
   See [Supported catalog vs. warm backends](#supported-catalog-vs-warm-backends)
   for what `/v1/models` and `/v1/models/supported` each mean.
-- **`GET /status`** — a lobes-native (non-OpenAI) JSON aggregate the gateway
-  fans out to each backend's `/health` + `/metrics` and returns as
+- **`GET /status`** — a lobes-native (non-OpenAI) JSON aggregate of each
+  backend's `/health` + `/metrics`, returned as
   `{object: "lobes.fleet_status", default_model, busy: {running, waiting},
-  backends: [{name, task, served_name, health, metrics}], endpoints}`. The backends
+  backends: [{name, task, served_name, health, metrics, probed_at}], endpoints,
+  probe_max_age_s}`. The backends
   are internal-only, so the gateway is the only thing that can see them — this is
   the source for `lobes overview --live`.
+
+  **Readings from the background (issue #349).** The running gateway does not
+  probe a backend while it answers `/status`: one daemon thread per hosted
+  backend probes it every 2 s (3 s timeout per request) and `/status` reports
+  the last reading, so it answers at once even when a backend's address drops
+  packets. Each row's `probed_at` is when its probe finished (RFC 3339, UTC;
+  `null` before the first probe). A reading older than `probe_max_age_s`
+  (`10.0`, above the slowest refresh of a backend that answers: 2 s +
+  2 × 3 s), or not taken yet, reads `health: "unknown"` with `metrics: null`:
+  it is not healthy, it adds no queue, and it marks `busy.partial`. `health`
+  is therefore `ok`, `unreachable` or `unknown`. A payload built without the
+  cache (the unit and offline paths) probes inline as before and carries
+  neither `probed_at` nor `probe_max_age_s`.
 
   **Non-vLLM backends and telemetry honesty.** Prometheus series are namespaced
   per engine (`vllm:*` vs llama.cpp's `llamacpp:*`), so a parser keyed on vLLM
@@ -475,8 +489,9 @@ A pure-stdlib (`http.server` + `http.client`, no third-party deps) reverse proxy
      a clock step → `stale`;
   3. the pressure policy would shed a full-tier request (`pressure.shed`) →
      `shed:<pressure.shed_signal>`;
-  4. no backend is healthy (`backends[].health`), which includes a fleet with
-     no backend → `unreachable`;
+  4. no hosted backend is healthy (`backends[].health` is `ok`), which
+     includes a fleet with no backend, **and** nothing is servable by proxy
+     (`proxied` is empty or absent) → `unreachable`;
   5. any backend reports a waiting queue (`busy.waiting > 0`) → `waiting`;
   6. otherwise admit.
 
@@ -493,6 +508,24 @@ A pure-stdlib (`http.server` + `http.client`, no third-party deps) reverse proxy
     waiting queue, so `waiting` cannot fire for it.
   - It is a full-tier answer. An explicit `hand` request is the servable floor
     and is served even while `admit` is `false`.
+  - It is **one answer for the whole gateway** (issue #349). A role or lane
+    served by a verified mesh member counts as capacity, so a gateway that
+    hosts nothing but forwards to the mesh admits; but `admit` does not know
+    which role or lane a caller needs, so it can say `true` while that one lane
+    is down. A caller that needs one lane checks it in `proxied`, the
+    `backends` rows, or `GET /capabilities`.
+  - `waiting` sees the queues of hosted backends only, never a mesh member's.
+
+  **Proxy capacity (issue #349).** On a gateway with the mesh on, `/status`
+  carries `proxied`: the sorted names of the roles and lanes a verified mesh
+  member serves through this gateway (for example
+  `["cortex", "embedder", "gemma2-embed", "worker"]`). It uses the facts
+  routing forwards on: a member in the live roster (a silent member is evicted
+  by the heartbeat tick), a role its `/capabilities` probe verified, and for a
+  specialist lane a member on the lane's own checkpoint. A member still in the
+  boot window, or probed and unverified, does not count, and `innereye` is
+  never forwarded so never counted. Names only: no member origin or address
+  appears. With the mesh off the key is absent.
 
   A reader that finds no `admit` key treats the signal as **not available**:
   that is every gateway older than 0.99.0, and a payload built without a

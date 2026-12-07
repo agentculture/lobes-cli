@@ -27,8 +27,11 @@ The rule, in reporting order:
 3. the pressure policy sheds a full-tier request → hold, ``shed:<signal>``
    (``swap``, ``thermal`` or ``iowait`` on ``/status``; the policy always names
    a signal today, and plain ``shed`` is kept for one that does not);
-4. no backend is healthy, which includes a fleet with none → hold,
-   ``unreachable``;
+4. no hosted backend is healthy (which includes a fleet with none) AND no
+   role or lane is servable by proxy → hold, ``unreachable`` (issue #349: a
+   role or lane a verified mesh member serves through this gateway is
+   capacity too, so a gateway that hosts nothing but forwards to the mesh
+   admits);
 5. any backend reports requests waiting in its queue → hold, ``waiting``;
 6. otherwise → admit.
 
@@ -38,6 +41,15 @@ reader's own ``stale_after_s`` check also catches a stalled sampler; when the
 caller does not know it, ``at`` is the time the status was computed. The rule
 cannot see the queue of a backend that exports no in-flight counts
 (``busy.partial``).
+
+The honest limit (issue #349): ``admit`` is ONE answer for the whole gateway.
+It counts a hosted backend that answered its last probe, and a role or lane at
+least one verified mesh member serves through this gateway; it does not know
+which role or lane a given caller needs. So it can say "send" while the one
+lane that caller needs is down (another lane keeps the gateway admitting), and
+the ``waiting`` rule sees only the queues of HOSTED backends, never a mesh
+member's queue. A caller that needs one lane reads ``proxied`` and the
+``backends`` rows of the same payload, or ``GET /capabilities``, for that lane.
 
 Stdlib only, pure: the caller supplies the clock reading.
 """
@@ -67,13 +79,15 @@ def rfc3339_utc(now: float) -> str:
     return datetime.fromtimestamp(int(now), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _reason(*, shed: bool, shed_signal: str, waiting: int, healthy: int | None, sample: str) -> str:
+def _reason(
+    *, shed: bool, shed_signal: str, waiting: int, healthy: int | None, proxied: int, sample: str
+) -> str:
     """Why the gateway holds, or ``""`` when it admits. See the module docstring."""
     if sample in (REASON_NO_SAMPLE, REASON_STALE):
         return sample
     if shed:
         return f"{REASON_SHED}:{shed_signal}" if shed_signal else REASON_SHED
-    if healthy == 0:
+    if healthy == 0 and proxied <= 0:
         return REASON_UNREACHABLE
     if waiting > 0:
         return REASON_WAITING
@@ -105,20 +119,29 @@ def admission(
     now: float,
     healthy: int | None = None,
     sampled_at: object = SAMPLE_TIME_UNKNOWN,
+    proxied: int = 0,
 ) -> dict:
     """The ``/status`` admission fields for one computed status.
 
     *shed* and *shed_signal* come from the pressure decision ``/status``
     already makes for a full tier, *waiting* is the fleet's aggregate waiting
     count, *now* is the epoch-seconds instant the status was computed.
-    *healthy* is how many backends answered healthy (``None``: not known).
+    *healthy* is how many HOSTED backends answered healthy (``None``: not
+    known). *proxied* is how many roles and lanes a verified mesh member
+    serves through this gateway (issue #349); either one above zero keeps
+    rule 4 from holding.
     *sampled_at* is the epoch seconds of the sample the pressure reading came
     from, ``None`` when that reading is not a measurement, and left out when
     the caller cannot say.
     """
     sample, stamp = _judge_sample(sampled_at, now)
     reason = _reason(
-        shed=shed, shed_signal=shed_signal, waiting=waiting, healthy=healthy, sample=sample
+        shed=shed,
+        shed_signal=shed_signal,
+        waiting=waiting,
+        healthy=healthy,
+        proxied=proxied,
+        sample=sample,
     )
     fields: dict = {
         "admit": not reason,

@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.100.0] - 2026-12-08
+
+### Added
+
+- Gateway `GET /status` carries `proxied` on a gateway with the mesh on (issue #349): the sorted names of the roles and lanes a verified mesh member serves through this gateway, read from the facts routing forwards on (a member in the live roster, a role its `/capabilities` probe verified, a specialist lane on its own checkpoint). Names only; no member origin or address. Absent with the mesh off.
+- Gateway `GET /status` backend rows carry `probed_at` (RFC 3339, UTC, when the row's probe finished; `null` before the first) and the payload carries `probe_max_age_s` (10.0). A row never probed, or older than that bound, reads `health: "unknown"` with `metrics: null`, is not counted healthy, and marks `busy.partial`.
+
+### Fixed
+
+- Gateway admission (issue #349): rule 4 no longer holds `unreachable` on a gateway that hosts no healthy backend but serves roles or lanes by proxy from verified mesh members; it holds only when no hosted backend is healthy AND nothing is servable by proxy. Every other rule (`no-sample`, `stale`, `shed:*`, `waiting`) and their order are unchanged. `admit` stays one answer for the whole gateway and can be true while the one lane a caller needs is down; documented in `lobes/gateway/_admission.py` and `docs/gateway-fleet.md`.
+- Gateway `GET /status` answers without waiting on a backend probe (issue #349): the running gateway reads each hosted backend from a background `StatusProbeCache` (`lobes/gateway/_status_probes.py`, one daemon thread per backend, 2 s interval, 3 s timeout), so one backend whose address drops packets no longer holds every `/status` for the 3 s probe timeout.
+
 ## [0.99.0] - 2026-11-26
 
 ### Added
