@@ -773,9 +773,9 @@ Expected: a row whose TAG is `0.99.0`.
 
 **Step 9.** `uv tool install lobes-cli==0.100.0`
 
-Expected: a line saying lobes-cli 0.100.0 was installed. (NOT VERIFIED:
-whether your machine installed lobes with `uv tool`; if it used `pip`, run
-`pip install lobes-cli==0.100.0` instead.)
+Expected: a line saying lobes-cli 0.100.0 was installed. This is the
+command when `uv tool list` names `lobes-cli`. When it does not, lobes was
+installed with `pip`: run `pip install lobes-cli==0.100.0` instead.
 
 **Step 10.** `lobes --version`
 
@@ -813,14 +813,16 @@ Expected: the plan (what it would run). Nothing changes.
 
 Expected: the gateway image is built and the gateway container is
 recreated. If the build fails, the old gateway keeps running: stop here
-and go to Step R1.
+and go to Step R1. When it succeeds, run `date` and write the time down:
+the waits below count from it.
 
 **Check the upgrade.**
 
 **Step 16.** `curl -s localhost:PORT/health`
 
 Expected: JSON containing `"version": "0.100.0"`. If it still says
-`0.99.0`, or does not answer after 30 seconds, the upgrade did not take:
+`0.99.0`, or still does not answer when you run it again 30 seconds
+after the time you wrote down, the upgrade did not take:
 report what it printed and go to Step R1.
 
 **Step 17.** `curl -s -o /dev/null -w '%{http_code} %{time_total}\n' localhost:PORT/status`
@@ -833,13 +835,16 @@ Expected: `200` and a time well under 1 second, for example
 Expected: four values: `True` or `False`; the reason (`None` when
 admitting); `10.0`; the `proxied` list (`None` on a gateway that is not
 in a mesh). In the first seconds after Step 15 you may see
-`False unmeasured`: wait 5 seconds and run it again. If it still says
-`unmeasured` one minute after Step 15, report what it printed and go to
-Step R1. On a gateway that
-hosts nothing and is in a mesh, the first value must now be `True` and the
+`False unmeasured`: wait 5 seconds (`sleep 5`) and run it again. If it
+still says `unmeasured` one minute after the time you wrote down, report what it printed and go to
+Step R1. A gateway
+"hosts nothing" when its models all run on other machines: before the
+upgrade its `/status` said `admit: false` with reason `unreachable` while
+requests through it worked. On such a gateway that is in a mesh, the first
+value must now be `True` and the
 list must name what the mesh serves; the mesh may need up to 3 minutes
-after Step 15 to check its members again, so if it is still `False` after
-3 minutes, report what it printed and go to Step R1.
+to check its members again, so if it is still `False` 3 minutes after
+the time you wrote down, report what it printed and go to Step R1.
 
 **Step 19.** `lobes doctor`
 
