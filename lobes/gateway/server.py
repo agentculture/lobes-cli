@@ -4835,18 +4835,71 @@ def _status_proxied(
     embed = {lane.name: lane.catalog_id for lane in _lane_registry()}
     stt = {lane.name: lane.catalog_id or None for lane in _stt_registry()}
     lanes = {name: cp for name, cp in {**embed, **stt}.items() if name not in here}
-    pooled = {name: cp for name, cp in embed.items() if name in here}
+    hosted_lanes = {name: cp for name, cp in embed.items() if name in here}
+    pooled = {**hosted_lanes, **_pooled_roles(table, here)}
     hosted = set(stt) & here
     if DECIDER_ROLE not in table.infeasible:
         hosted |= {decider_domain_key(d) for d in table.decider_domains}
-    backends = {**ROLE_BACKEND, **{name: name for name in pooled}}
+    backends = {**ROLE_BACKEND, **{name: name for name in hosted_lanes}}
     local = {
         name: _local_backend_fingerprint(replica_snapshot, backend)
         for name, backend in backends.items()
     }
     return proxied_names(
-        mesh_snapshot, lanes, local_fingerprints=local, hosted=hosted, pooled_lanes=pooled
+        mesh_snapshot,
+        lanes,
+        local_fingerprints=local,
+        hosted=hosted,
+        pooled_lanes=pooled,
+        plain_roles=_forwardable_roles(table, here),
     )
+
+
+def _forwardable_roles(table: RoutingTable, here: frozenset[str]) -> dict[str, str]:
+    """Unhosted role name -> the role a plain request for it is placed as.
+
+    The request path's own gate (issue #349), so ``proxied`` never lists a
+    role :func:`handle_post` would not forward. A role not hosted here is
+    forwarded only when :func:`infeasible_owner` resolves its name to a
+    backend declared infeasible on this box, and it is then placed as THAT
+    backend's role. A role that is merely unwired is absent: its request is
+    answered 404, or by the backend its alias falls back to. Hosted roles
+    are not here: see :func:`_pooled_roles`.
+    """
+    from lobes.roles import BACKEND_ROLE, MEMBER_LANE_EXCLUDED_ROLES, ROLE_BACKEND
+
+    out: dict[str, str] = {}
+    for role in ROLE_BACKEND:
+        if role in MEMBER_LANE_EXCLUDED_ROLES or role in here:
+            continue
+        owner = infeasible_owner(table, role)
+        if owner is not None:
+            out[role] = BACKEND_ROLE.get(owner, owner)
+    return out
+
+
+def _pooled_roles(table: RoutingTable, here: frozenset[str]) -> dict[str, str]:
+    """Hosted role name -> the checkpoint its local backend serves.
+
+    A role hosted here is pooled: a member takes over when the local backend
+    fails. It is listed only for a member announcing the SAME checkpoint,
+    since a failover to another checkpoint is not this role's capacity (the
+    pool itself has no such gate; that gap is reported separately). A role
+    whose name the table does not resolve to its own backend (a request for
+    it is 404 ``model_not_found``, or served by another backend) is absent.
+    """
+    from lobes.roles import MEMBER_LANE_EXCLUDED_ROLES, ROLE_BACKEND
+
+    out: dict[str, str] = {}
+    for role, backend in ROLE_BACKEND.items():
+        if role in MEMBER_LANE_EXCLUDED_ROLES or role not in here:
+            continue
+        if is_unknown_model(table, role):
+            continue
+        owners = order_backends(table, resolve_model(table, role))
+        if owners and owners[0].name == backend:
+            out[role] = owners[0].served_name
+    return out
 
 
 def _published_capacity(table: RoutingTable, cfg: ServerConfig, name: str) -> dict[str, float]:

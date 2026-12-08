@@ -54,7 +54,9 @@ which role or lane a given caller needs. So it can say "send" while the one
 lane that caller needs is down (another lane keeps the gateway admitting), and
 the ``waiting`` rule sees only the queues of HOSTED backends, never a mesh
 member's queue. A caller that needs one lane looks for that lane's exact
-request spelling in ``proxied`` (or a ``health: "ok"`` row in ``backends``).
+request spelling in ``proxied`` (or a ``health: "ok"`` row in ``backends``
+whose ``served_name`` is the model id it sends; rows are keyed by backend
+name, never by role name).
 
 The second limit: a mesh member that has just died still counts. Routing
 learns of it the same way — its verified roles stay until the roster drops it

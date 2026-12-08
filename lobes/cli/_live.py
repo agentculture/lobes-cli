@@ -105,9 +105,24 @@ def _partial_note(backends: list, busy: dict) -> str:
     unmeasured = [
         str(b.get("name", "?")) for b in backends if b.get("health") in _UNMEASURED_HEALTH
     ]
+    measured = [b for b in backends if b.get("health") not in _UNMEASURED_HEALTH]
+    no_counts = any(
+        b.get("health") == "ok" and _queue_unreported(b.get("metrics")) for b in measured
+    )
+    causes = []
     if unmeasured:
-        return "    (partial — not measured right now: " + ", ".join(unmeasured) + ")"
-    return "    (partial — a backend does not report in-flight counts)"
+        causes.append("not measured right now: " + ", ".join(unmeasured))
+    if no_counts or not unmeasured:
+        causes.append("a backend does not report in-flight counts")
+    return "    (partial — " + "; ".join(causes) + ")"
+
+
+def _queue_unreported(metrics: dict | None) -> bool:
+    """A healthy row whose engine gave no running or waiting count."""
+    if metrics is None:
+        return True
+    unsupported = _metrics.unsupported_fields(metrics)
+    return "running" in unsupported or "waiting" in unsupported
 
 
 def fleet_sections(status: dict) -> list[dict]:

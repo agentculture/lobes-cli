@@ -1104,6 +1104,7 @@ def proxied_names(
     local_fingerprints: "Mapping[str, ReplicaFingerprint | None] | None" = None,
     hosted: Collection[str] = (),
     pooled_lanes: Mapping[str, str | None] | None = None,
+    plain_roles: Mapping[str, str] | None = None,
 ) -> tuple[str, ...]:
     """Request spellings this gateway would forward to a verified mesh member.
 
@@ -1112,20 +1113,30 @@ def proxied_names(
     so a name is listed only when a request for it would be forwarded:
 
     * a **role** (a key of ``lobes.roles.ROLE_BACKEND`` reached by
-      ``model``): the plain role name when
-      :func:`compute_role_placement` — given this box's own fingerprint for
-      the role in *local_fingerprints*, exactly as the request path passes
-      it — has a ``plain_origins`` entry (for a role hosted here too, those
-      members are in its pool and take over when the local backend fails);
-      plus every ``{role}-{member}`` name in its ``suffixed`` lanes (a
-      member whose fingerprint disagrees is reachable only by that name; a
-      plain request for the role then gets 404 ``role_infeasible``, so the
-      plain name is NOT listed);
+      ``model``): the plain role name only when it is a key of *plain_roles*
+      AND :func:`compute_role_placement` of the role *plain_roles* maps it to
+      has a ``plain_origins`` entry. *plain_roles* is the request path's own
+      gate, built by the caller from the routing table: a role whose
+      request resolves to a backend declared infeasible here maps to THAT
+      backend's role, the one the forwarder places (``senses`` on a box
+      that drops it and falls back to an infeasible primary is placed as
+      ``cortex``). A role with no such entry that is not pooled (below)
+      is answered 404 or by a local fallback, never forwarded, so it
+      is NOT listed, whatever a member announces. A role absent from
+      *plain_roles* (and every role when it is ``None``) is not listed
+      plain. Plus every ``{role}-{member}`` name in the role's own
+      ``suffixed`` lanes: a member-pinned name is routed by the member
+      roster alone, whatever this box hosts (a member whose fingerprint
+      disagrees is reachable only by that name; a plain request for the
+      role then gets 404 ``role_infeasible``, so the plain name is NOT
+      listed);
     * a **specialist lane not hosted here** (*lanes*: lane name -> pinned
       checkpoint, ``None`` for an unpinned one): its name when
       :func:`lane_placement` has a plain origin on that checkpoint;
-    * a **lane hosted here whose request path pools** (*pooled_lanes*: the
-      embed/rerank lanes; lane name -> checkpoint): its name when the pool's
+    * a **lane or role hosted here whose request path pools**
+      (*pooled_lanes*: the embed/rerank lanes, and each role this box
+      hosts whose name resolves to its own backend; name -> the
+      checkpoint the local backend serves): its name when the pool's
       :func:`compute_role_placement` has a plain origin that ALSO announces
       the lane's checkpoint. The pool itself does not apply that checkpoint
       gate (a known gap, reported separately); this listing does, so a
@@ -1158,14 +1169,17 @@ def proxied_names(
         return ()
     local = local_fingerprints or {}
     pooled = pooled_lanes or {}
+    plain = plain_roles or {}
     verified = {role for member in snapshot.members for role in member.verified_roles}
     names: set[str] = set()
     for name in verified - set(hosted):
         if name in pooled:
             if _pooled_lane_forwarded(snapshot, name, pooled[name], local.get(name)):
                 names.add(name)
+            # A role hosted here keeps its member-pinned names; a lane has none.
+            names.update(_suffixed_spellings(snapshot, name, local))
             continue
-        names.update(_forwarded_spellings(snapshot, name, lanes, local))
+        names.update(_forwarded_spellings(snapshot, name, lanes, local, plain))
     return tuple(sorted(names))
 
 
@@ -1189,6 +1203,7 @@ def _forwarded_spellings(
     name: str,
     lanes: Mapping[str, str | None],
     local: "Mapping[str, ReplicaFingerprint | None]",
+    plain_roles: Mapping[str, str],
 ) -> tuple[str, ...]:
     """The spellings verified name *name* is forwarded under. See :func:`proxied_names`."""
     from lobes.gateway._routing import decider_domain_of_key
@@ -1199,11 +1214,29 @@ def _forwarded_spellings(
     domain = decider_domain_of_key(name)
     if domain is not None:
         return (name,) if decider_domain_placement(snapshot, domain).kind == "forward" else ()
+    suffixed = _suffixed_spellings(snapshot, name, local)
+    placed = plain_roles.get(name)
+    if placed is None or name not in ROLE_BACKEND or name in MEMBER_LANE_EXCLUDED_ROLES:
+        return suffixed
+    # The forwarder places the OWNING backend's role with that backend's own
+    # fingerprint, which is not always the requested role.
+    placement = compute_role_placement(snapshot, placed, local_fingerprint=local.get(placed))
+    return ((name,) if placement.plain_origins else ()) + suffixed
+
+
+def _suffixed_spellings(
+    snapshot: RoutingSnapshot,
+    name: str,
+    local: "Mapping[str, ReplicaFingerprint | None]",
+) -> tuple[str, ...]:
+    """The ``{role}-{member}`` names of role *name*; ``()`` for a name that takes none."""
+    from lobes.roles import MEMBER_LANE_EXCLUDED_ROLES, ROLE_BACKEND
+
     if name not in ROLE_BACKEND or name in MEMBER_LANE_EXCLUDED_ROLES:
         return ()
-    placement = compute_role_placement(snapshot, name, local_fingerprint=local.get(name))
-    plain = (name,) if placement.plain_origins else ()
-    return plain + placement.suffixed_names()
+    return compute_role_placement(
+        snapshot, name, local_fingerprint=local.get(name)
+    ).suffixed_names()
 
 
 def member_name_for_origin(snapshot: RoutingSnapshot, origin: str) -> str:

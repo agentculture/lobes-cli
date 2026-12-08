@@ -17,6 +17,7 @@ loopback port and a probe that blocks until the test releases it.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import threading
 import time
@@ -27,7 +28,7 @@ import pytest
 
 from lobes.gateway import _admission as A
 from lobes.gateway import server as S
-from lobes.gateway._config import ServerConfig
+from lobes.gateway._config import ServerConfig, build_config
 from lobes.gateway._mesh_routing import (
     MemberInfo,
     RoutingSnapshot,
@@ -51,7 +52,8 @@ _HIGH_SWAP = {"swap_used_percent": 80.0, "iowait_percent": 0.0}
 _OK = "ok"
 _DOWN = "unreachable"
 _CORTEX = "cortex"
-_EMBEDDER = "embedder"
+_WORKER = "worker"
+_ROLES = {_CORTEX: _CORTEX, _WORKER: _WORKER}
 _UNREACHABLE = {"health": _DOWN, "metrics": None}
 _BACKEND = "primary"
 _LOOPBACK = "127.0.0.1"
@@ -67,11 +69,18 @@ def _cfg() -> ServerConfig:
 
 
 def _table(base_url: str = _BASE_URL) -> RoutingTable:
-    return RoutingTable(
-        backends=(Backend(_BACKEND, base_url, "P", _GENERATE),),
-        default_model="P",
-        aliases={},
+    """A real proxy-only table: the primary is wired, declared infeasible, at *base_url*.
+
+    Built by ``build_config`` so it carries the role aliases and the
+    infeasible set the forwarder gates on; a hand-built table without them
+    answers 404 for every role, whatever a member serves.
+    """
+    table, _cfg_unused = build_config({"PRIMARY_FEASIBLE": "false"})
+    backends = tuple(
+        dataclasses.replace(b, base_url=base_url) if b.name == _BACKEND else b
+        for b in table.backends
     )
+    return dataclasses.replace(table, backends=backends)
 
 
 def _down(base_url, *, timeout):  # noqa: ARG001 - matches _metrics.probe_backend
@@ -152,7 +161,23 @@ def test_no_mesh_counts_nothing() -> None:
 
 
 def test_a_verified_member_role_counts() -> None:
-    assert proxied_names(_good(("worker", _CORTEX)), {}) == (_CORTEX, "worker")
+    names = proxied_names(_good((_WORKER, _CORTEX)), {}, plain_roles=_ROLES)
+    assert names == (_CORTEX, _WORKER)
+
+
+def test_a_role_the_request_path_does_not_forward_is_not_listed() -> None:
+    """No gate entry: a member serves it, but a request for it here is never forwarded."""
+    snap = _good((_WORKER, _CORTEX))
+    assert proxied_names(snap, {}) == ()
+    assert proxied_names(snap, {}, plain_roles={_CORTEX: _CORTEX}) == (_CORTEX,)
+
+
+def test_a_role_is_placed_as_the_role_its_owner_serves() -> None:
+    """``senses`` owned by an infeasible primary is placed as ``cortex``, as the forwarder does."""
+    senses = _good(("senses",))
+    assert proxied_names(senses, {}, plain_roles={"senses": _CORTEX}) == ()
+    both = _good(("senses", _CORTEX))
+    assert "senses" in proxied_names(both, {}, plain_roles={"senses": _CORTEX})
 
 
 def test_a_member_with_no_announced_fingerprint_counts_only_by_its_member_name() -> None:
@@ -199,14 +224,14 @@ def test_a_lane_name_without_an_announcement_does_not_count() -> None:
 
 
 def test_a_proxy_only_gateway_admits() -> None:
-    payload = _status(_good((_CORTEX, _EMBEDDER)))
+    payload = _status(_good((_CORTEX, _WORKER)))
     assert payload["backends"][0]["health"] == _DOWN
     assert payload["admit"] is True
     assert "reason" not in payload
 
 
 def test_the_payload_names_what_was_counted() -> None:
-    assert _status(_good((_CORTEX, _EMBEDDER)))["proxied"] == [_CORTEX, _EMBEDDER]
+    assert _status(_good((_CORTEX, _WORKER)))["proxied"] == [_CORTEX, _WORKER]
 
 
 def test_the_payload_carries_no_member_address() -> None:

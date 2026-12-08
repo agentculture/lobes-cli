@@ -531,7 +531,13 @@ A pure-stdlib (`http.server` + `http.client`, no third-party deps) reverse proxy
     which role or lane a caller needs, so it can say `true` while that one lane
     is down. A caller that needs one lane looks for the exact `model` value it
     will send in `proxied` (for example `gemma2-embed`, or `cortex`), or for a
-    `health: "ok"` row whose `name` serves it.
+    `health: "ok"` row whose `served_name` is that value. Rows are keyed by
+    backend name (`primary`), never by role name: a role this box serves
+    itself (`cortex` on a box that hosts it) is in `proxied` only when a
+    member could take over, so `/status` alone does not say whether it is up.
+  - A gateway that hosts nothing still holds on its own pressure rules
+    (`no-sample`, `stale`, `shed:*`), although a forwarded request does not
+    pass through them.
   - `waiting` sees the queues of hosted backends only, never a mesh member's.
   - A mesh member that has just died still counts, for as long as routing
     still forwards to it: its verified roles stay until the roster drops it
@@ -542,21 +548,40 @@ A pure-stdlib (`http.server` + `http.client`, no third-party deps) reverse proxy
   **Proxy capacity (issue #349).** On a gateway with the mesh on, `/status`
   carries `proxied`: sorted request spellings this gateway would forward to a
   verified mesh member, for example
-  `["cortex", "embedder", "gemma2-embed", "worker"]`. Each is decided by the
-  same placement the matching request path uses, so every listed spelling
-  would be forwarded. The list is not complete: the `<role>-<member>` member
+  `["cortex", "gemma2-embed", "worker"]`. Each is decided by the same gate
+  and the same placement the matching request path uses, so every listed
+  spelling would be forwarded (for a role this box hosts: when its own
+  backend fails). `tests/test_gateway_status_proxy_shapes.py` holds this
+  for every role on every built-in shape. The list is not complete: the `<role>-<member>` member
   lanes of members that agree with the plain pool, and the tier aliases
   (`main`, `minor`, ...) that resolve to a listed role, are forwarded too but
   not listed. What is listed:
 
   - a role reached by `model` (`cortex`, `senses`, `muse`, `worker`,
-    `associate`, `hand`, `embedder`, `reranker`): the plain name when at
-    least one member agrees on the role's fingerprint (with this box's own,
-    when it hosts the role: those members are in its pool and take over when
-    the local backend fails), and `<role>-<member>` (for example
-    `cortex-thor`) for each member that disagrees and is therefore reachable
-    only by that name; a plain request is then refused 404, so the plain
-    name is not listed;
+    `associate`, `hand`, `embedder`, `reranker`), in one of two cases:
+    - a request for the role's name resolves, on this box, to a backend
+      declared infeasible (`<PREFIX>_FEASIBLE=false`, what a shape that
+      drops a role renders), so the request is forwarded: the plain name,
+      when at least one member agrees on the fingerprint of the role the
+      request is placed as. That backend is usually the role's own, but
+      not always: on a box whose primary is infeasible and which wires no
+      `hand`, a `hand` request falls back to the primary and is forwarded
+      to a member that serves `cortex`;
+    - this box hosts the role: the plain name, when its pool holds a member
+      that serves the same checkpoint as the local backend (that member
+      takes over when the local backend fails; a member on another
+      checkpoint is not counted).
+
+    A role in neither case is not listed, whatever a member announces: a
+    request for it is answered 404, or by a local backend its name falls
+    back to. In every case `<role>-<member>` (for example `cortex-thor`) is
+    listed for each member that disagrees on the fingerprint and is
+    therefore reachable only by that name; the plain name is then not
+    forwarded (refused 404 on a box that does not host the role, served
+    only locally on one that does), so it is not listed. One more spelling
+    that is forwarded but not listed: a role name that is forwarded as
+    another role (the `hand` example above) when no member announces that
+    name itself;
   - a specialist lane this box does not host (`gemma2-embed`, `stt-he`,
     ...): its name, when a member serves the lane's own checkpoint;
   - an embed or rerank lane this box hosts: its name, when the lane's pool
@@ -637,12 +662,12 @@ Any other `reason` value: hold.
 
 **The other fields.**
 
-- `proxied` (only when the gateway is in a mesh): request names this
-  gateway sends on to another machine, for example `"cortex"`,
+- `proxied` (only when the gateway is in a mesh): request names another
+  machine can serve through this gateway, for example `"cortex"`,
   `"gemma2-embed"`, `"cortex-thor"` or `"decider:triage"`. If the `model`
   value you will send is in this list, another machine can serve it. The
-  list is not complete: a name missing from it may still be forwarded (for
-  example the alias `main`); a name in it always is.
+  list is not complete: a name missing from it may still be served (for
+  example the alias `main`, or a model this machine runs itself).
 - `backends`: one row per backend this machine's configuration wires,
   including one it declares unable to run here. `health` is `"ok"`
   (answered), `"unreachable"` (did not answer), `"unknown"` (no fresh
@@ -657,8 +682,9 @@ Any other `reason` value: hold.
 
 1. `admit` is one answer for the whole gateway. It can be `true` while the one
    model you need is down, because another model keeps the gateway admitting.
-   If you need one model, also check that its name is in `proxied` or that a
-   `backends` row for it says `"ok"`.
+   If you need one model, also check that its name is in `proxied`. If it is
+   not, `/status` does not tell you whether that model is up: send the
+   request and treat a 404 or a 503 as a hold.
 2. A machine in the mesh that has just died can still be counted (and
    requests are still sent to it) for up to about 3 minutes: until the mesh
    drops it after 3 missed heartbeats of 60 seconds (the defaults of
@@ -671,7 +697,7 @@ A gateway that hosts nothing and serves everything through the mesh. Send:
 ```json
 {"admit": true, "at": "2026-12-08T10:00:00Z", "stale_after_s": 10.0,
  "backends": [{"name": "primary", "health": "unreachable", "probed_at": "2026-12-08T10:00:01Z"}],
- "proxied": ["cortex", "embedder", "gemma2-embed", "worker"]}
+ "proxied": ["cortex", "gemma2-embed", "worker"]}
 ```
 
 A gateway that has just started. Hold, try again in a few seconds:
