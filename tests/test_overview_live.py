@@ -356,3 +356,30 @@ def test_overview_live_cli_json(monkeypatch, capsys) -> None:
     payload = json.loads(capsys.readouterr().out)
     assert payload["subject"] == "lobes (live)"
     assert payload["sections"][0]["title"] == "Live"
+
+
+def test_fleet_sections_names_both_causes_of_a_partial_total() -> None:
+    """An unmeasured row and a healthy row with no counts are both named (issue #349)."""
+    status = {
+        "busy": {"running": 0, "waiting": 0, "partial": True},
+        "backends": [
+            {"name": "primary", "health": "unknown", "metrics": None},
+            {"name": "stt", "health": "ok", "metrics": None},
+        ],
+    }
+    busy = "\n".join(_live.fleet_sections(status)[2]["items"])
+    assert "not measured right now: primary" in busy
+    assert "does not report in-flight counts" in busy
+
+
+def test_fleet_sections_names_only_the_unmeasured_cause_when_it_is_the_only_one() -> None:
+    status = {
+        "busy": {"running": 1, "waiting": 0, "partial": True},
+        "backends": [
+            {"name": "primary", "health": "error", "metrics": None},
+            {"name": "hand", "health": "ok", "metrics": {"running": 1, "waiting": 0}},
+        ],
+    }
+    busy = "\n".join(_live.fleet_sections(status)[2]["items"])
+    assert "not measured right now: primary" in busy
+    assert "does not report" not in busy

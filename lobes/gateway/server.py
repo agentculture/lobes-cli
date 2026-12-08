@@ -76,7 +76,7 @@ from urllib.parse import quote, urlencode, urlsplit
 from lobes import __version__, _metrics
 from lobes.catalog import SUPPORTED_MODELS
 from lobes.catalog import as_dicts as supported_models_catalog
-from lobes.gateway._admission import SAMPLE_TIME_UNKNOWN, admission
+from lobes.gateway._admission import SAMPLE_TIME_UNKNOWN, admission, rfc3339_utc
 from lobes.gateway._authlog import RejectionLog, rejection_reason
 from lobes.lane_keys import lane_env_prefix
 
@@ -120,6 +120,7 @@ from lobes.gateway._mesh_routing import (
     member_name_for_origin,
     mesh_decider_domains,
     mesh_markers,
+    proxied_names,
 )
 from lobes.gateway._mesh_wire import Announcement
 from lobes.gateway._multipart import append_form_field, read_form_fields
@@ -183,6 +184,13 @@ from lobes.gateway._selection import (
     select_replica,
     selection_capacity,
     selection_wait,
+)
+from lobes.gateway._status_probes import (
+    HEALTH_ERROR,
+    HEALTH_UNKNOWN,
+    PROBED_AT,
+    StatusProbeCache,
+    unknown_reading,
 )
 from lobes.gateway._tier_request import (
     PressureCache,
@@ -4600,13 +4608,26 @@ def fleet_status_payload(
     clock: Callable[[], float] = time.time,
     sampled_at: object = SAMPLE_TIME_UNKNOWN,
     pooled: bool = False,
+    probe_cache: StatusProbeCache | None = None,
+    mesh_snapshot: "RoutingSnapshot | None" = None,
+    replica_snapshot: ReplicaSnapshot | None = None,
 ) -> dict:
     """Live status for every backend + an aggregate busy count + the endpoint list.
 
-    Backends are probed **in parallel** with a bounded timeout, so a slow/down
-    backend can't make ``/status`` hang for ``timeout × N``. ``base_url`` is
-    intentionally **not** in the payload — those are internal-only routing details
-    and ``/status`` may be reached over a public tunnel.
+    Backend rows come from *probe_cache* when one is wired (issue #349, the
+    live gateway): readings a background thread per backend refreshes, so
+    ``/status`` answers without waiting on a probe, and a backend whose
+    address drops packets no longer holds every answer for the probe timeout.
+    Each such row carries ``probed_at`` (RFC 3339, UTC, when its probe
+    finished; ``None`` if it never ran), and the payload carries
+    ``probe_max_age_s``: a row older than that, or never probed, reads
+    ``health: "unknown"`` with ``metrics: None`` — never a health that was
+    not measured. Without a cache backends are probed inline **in parallel**
+    with a bounded timeout, as before; only a hand-built handler (the unit
+    suites) has no cache, since :func:`serve` always wires one.
+    ``base_url`` is intentionally **not** in the payload — those are
+    internal-only routing details and ``/status`` may be reached over a
+    public tunnel.
 
     When *pressure* is supplied (the cached ``/proc`` sample), a ``pressure``
     block is added exposing the busy-policy state a full-tier request would hit
@@ -4627,9 +4648,21 @@ def fleet_status_payload(
     SUCCEEDED (``PressureCache.sampled_at()``; ``None`` = never): ``at`` then
     carries that instant, and a missing or stale sample holds admission rather
     than reporting the zero baseline as an idle box. A fleet with no healthy
-    backend holds as well. *pooled* says whether a full-tier request is
-    pooled here, exactly as the request path tells :func:`decide`: a pooled
-    box is not shed on iowait alone, so ``/status`` must not hold on it.
+    hosted backend and nothing forwarded to the mesh holds as well
+    (``unreachable``, or ``unmeasured`` while a hosted row has no fresh
+    reading). *pooled* says
+    whether a full-tier request is pooled here, exactly as the request path
+    tells :func:`decide`: a pooled box is not shed on iowait alone, so
+    ``/status`` must not hold on it.
+
+    Proxy capacity (issue #349): with a *mesh_snapshot* the payload carries
+    ``proxied``, the sorted request spellings this gateway would forward to
+    a verified mesh member (:func:`_status_proxied`, decided by the same
+    placement the forwarders use, with *replica_snapshot* supplying this
+    box's own fingerprints — no origin, no address), and admission counts
+    them as capacity. ``admit`` stays one
+    answer for the whole gateway: it can admit while the one lane a caller
+    needs is down (see :mod:`lobes.gateway._admission`).
 
     Capacity (capacity-relative pool routing, t5): each HOSTED backend row
     additionally carries this box's own declared max-active-requests capacity
@@ -4642,24 +4675,91 @@ def fleet_status_payload(
     zero. See :func:`_published_capacity` for what is deliberately withheld.
     """
     members = list(table.backends)
-    if members:
-        with ThreadPoolExecutor(max_workers=len(members)) as pool:
-            results = list(
-                pool.map(lambda b: probe(b.base_url, timeout=_STATUS_PROBE_TIMEOUT), members)
+    # The readings first, the time after: a probe that publishes in between
+    # is then never newer than `now` (see StatusProbeCache.readings).
+    results = _status_readings(members, probe, probe_cache, clock)
+    now = clock()
+    backends, busy, waiting = _status_rows(table, cfg, members, results)
+    payload = {
+        "object": "lobes.fleet_status",
+        "default_model": table.default_model,
+        "busy": busy,
+        "backends": backends,
+        "endpoints": _endpoints_for(table, bool(cfg.audio_url)),
+    }
+    if probe_cache is not None:
+        payload["probe_max_age_s"] = probe_cache.max_age
+    proxied: tuple[str, ...] = ()
+    if mesh_snapshot is not None:
+        proxied = _status_proxied(table, mesh_snapshot, replica_snapshot)
+        payload["proxied"] = list(proxied)
+    if pressure is not None:
+        block, d = _status_pressure_block(pressure, pooled)
+        payload["pressure"] = block
+        payload.update(
+            admission(
+                shed=d["shed"],
+                shed_signal=d["shed_signal"],
+                waiting=waiting,
+                now=now,
+                healthy=sum(1 for row in backends if row["health"] == "ok"),
+                sampled_at=sampled_at,
+                proxied=len(proxied),
+                unmeasured=sum(1 for row in backends if row["health"] in _UNMEASURED),
             )
-    else:
-        results = []
+        )
+    return payload
+
+
+# A row whose health was not judged: no fresh reading, or the probe failed
+# unexpectedly. Admission reports such a hold as `unmeasured` (#349).
+_UNMEASURED = frozenset({HEALTH_UNKNOWN, HEALTH_ERROR})
+
+
+def _queue_unmeasured(st: dict) -> bool:
+    """No measured queue: health not judged, or a healthy row with no metrics."""
+    if st.get("health") in _UNMEASURED:
+        return True
+    return st.get("health") == "ok" and st.get("metrics") is None
+
+
+def _status_readings(
+    members: list[Backend],
+    probe,
+    probe_cache: StatusProbeCache | None,
+    clock: Callable[[], float],
+) -> list[dict]:
+    """One ``{health, metrics[, probed_at]}`` per backend, in *members* order.
+
+    From the background cache when one is wired (no socket, no wait), else an
+    inline parallel probe bounded by :data:`_STATUS_PROBE_TIMEOUT`.
+    """
+    if probe_cache is not None:
+        readings = probe_cache.readings(clock)
+        return [readings.get(b.name) or unknown_reading() for b in members]
+    if not members:
+        return []
+    with ThreadPoolExecutor(max_workers=len(members)) as pool:
+        return list(pool.map(lambda b: probe(b.base_url, timeout=_STATUS_PROBE_TIMEOUT), members))
+
+
+def _status_rows(
+    table: RoutingTable, cfg: ServerConfig, members: list[Backend], results: list[dict]
+) -> tuple[list[dict], dict, int]:
+    """The ``backends`` rows, the ``busy`` aggregate and its waiting total."""
     backends: list[dict] = []
     running = waiting = 0
     busy_partial = False
     for b, st in zip(members, results):
         metrics = st.get("metrics") or {}
         # A non-vLLM engine may not export in-flight counts at all (see
-        # lobes._metrics). Such a backend must not silently contribute 0 to the
-        # fleet aggregate — the total is flagged partial so /status never implies
-        # a lane is idle when it is simply unmeasured.
+        # lobes._metrics), and a backend whose reading is unknown or whose
+        # probe failed unexpectedly (#349) has no measured queue at all.
+        # Neither may silently contribute 0 to the fleet aggregate — the
+        # total is flagged partial so /status never implies a lane is idle
+        # when it is simply unmeasured.
         unknown = _metrics.unsupported_fields(metrics)
-        if "running" in unknown or "waiting" in unknown:
+        if "running" in unknown or "waiting" in unknown or _queue_unmeasured(st):
             busy_partial = True
         running += int(metrics.get("running", 0) or 0)
         waiting += int(metrics.get("waiting", 0) or 0)
@@ -4670,56 +4770,138 @@ def fleet_status_payload(
             "health": st.get("health", "unreachable"),
             "metrics": st.get("metrics"),
         }
+        if PROBED_AT in st:  # a cached reading (#349); the inline probe adds none
+            row[PROBED_AT] = _probe_stamp(st[PROBED_AT])
         row.update(_published_capacity(table, cfg, b.name))
         backends.append(row)
     busy: dict = {"running": running, "waiting": waiting}
     if busy_partial:  # added only when true → an all-vLLM fleet's payload is unchanged
         busy["partial"] = True
-    payload = {
-        "object": "lobes.fleet_status",
-        "default_model": table.default_model,
-        "busy": busy,
-        "backends": backends,
-        "endpoints": _endpoints_for(table, bool(cfg.audio_url)),
+    return backends, busy, waiting
+
+
+def _probe_stamp(finished: float | None) -> str | None:
+    """A cached reading's probe time as RFC 3339 UTC, ``None`` if it never ran."""
+    return None if finished is None else rfc3339_utc(finished)
+
+
+def _status_pressure_block(pressure: dict, pooled: bool) -> tuple[dict, dict]:
+    """The ``pressure`` block and the :func:`decide` verdict behind it."""
+    # Same decide() handle_post consults, probed with a full tier ("main"),
+    # so the reported busy state matches what a live request would receive.
+    thermal_c = pressure.get("thermal_c")
+    latched = bool(pressure.get("thermal_latched"))
+    d = decide(
+        pressure.get("swap_used_percent", 0.0),
+        pressure.get("iowait_percent", 0.0),
+        requested_tier="main",
+        pooled=pooled,
+        thermal_c=thermal_c,
+        thermal_latched=latched,
+    )
+    block = {
+        "mode": d["mode"],
+        "shed": d["shed"],
+        "reason": d["reason"],
+        "swap_used_percent": pressure.get("swap_used_percent", 0.0),
+        "iowait_percent": pressure.get("iowait_percent", 0.0),
     }
-    if pressure is not None:
-        # Same decide() handle_post consults, probed with a full tier ("main"),
-        # so the reported busy state matches what a live request would receive.
-        thermal_c = pressure.get("thermal_c")
-        latched = bool(pressure.get("thermal_latched"))
-        d = decide(
-            pressure.get("swap_used_percent", 0.0),
-            pressure.get("iowait_percent", 0.0),
-            requested_tier="main",
-            pooled=pooled,
-            thermal_c=thermal_c,
-            thermal_latched=latched,
-        )
-        payload["pressure"] = {
-            "mode": d["mode"],
-            "shed": d["shed"],
-            "reason": d["reason"],
-            "swap_used_percent": pressure.get("swap_used_percent", 0.0),
-            "iowait_percent": pressure.get("iowait_percent", 0.0),
-        }
-        if "thermal_c" in pressure:
-            # Lane-safety t14: the live PressureCache always carries the key
-            # (None = no reading). A sample without it — every pre-thermal
-            # caller — keeps the pre-t14 block byte for byte.
-            payload["pressure"]["thermal_c"] = thermal_c
-            payload["pressure"]["thermal_shedding"] = thermal_hot(thermal_c, latched)
-            payload["pressure"]["shed_signal"] = d["shed_signal"]
-        payload.update(
-            admission(
-                shed=d["shed"],
-                shed_signal=d["shed_signal"],
-                waiting=waiting,
-                now=clock(),
-                healthy=sum(1 for row in backends if row["health"] == "ok"),
-                sampled_at=sampled_at,
-            )
-        )
-    return payload
+    if "thermal_c" in pressure:
+        # Lane-safety t14: the live PressureCache always carries the key
+        # (None = no reading). A sample without it — every pre-thermal
+        # caller — keeps the pre-t14 block byte for byte.
+        block["thermal_c"] = thermal_c
+        block["thermal_shedding"] = thermal_hot(thermal_c, latched)
+        block["shed_signal"] = d["shed_signal"]
+    return block, d
+
+
+def _status_proxied(
+    table: RoutingTable,
+    mesh_snapshot: "RoutingSnapshot",
+    replica_snapshot: ReplicaSnapshot | None,
+) -> tuple[str, ...]:
+    """The ``proxied`` names: spellings a request here would be forwarded to the mesh for.
+
+    Feeds :func:`~lobes.gateway._mesh_routing.proxied_names` the same inputs
+    the request paths use: each role's and lane's local fingerprint read
+    from *replica_snapshot* by backend name (:func:`_local_backend_fingerprint`),
+    each lane's checkpoint as its path passes it. An embed/rerank lane hosted
+    here goes through the pool (:func:`_pool_selection`) and fails over to a
+    member, so it is a *pooled* lane; an stt lane or a decider domain hosted
+    here is always served here, so it is *hosted* and never listed.
+    """
+    from lobes.roles import ROLE_BACKEND
+
+    here = _hosted_roles(table)
+    embed = {lane.name: lane.catalog_id for lane in _lane_registry()}
+    stt = {lane.name: lane.catalog_id or None for lane in _stt_registry()}
+    lanes = {name: cp for name, cp in {**embed, **stt}.items() if name not in here}
+    hosted_lanes = {name: cp for name, cp in embed.items() if name in here}
+    pooled = {**hosted_lanes, **_pooled_roles(table, here)}
+    hosted = set(stt) & here
+    if DECIDER_ROLE not in table.infeasible:
+        hosted |= {decider_domain_key(d) for d in table.decider_domains}
+    backends = {**ROLE_BACKEND, **{name: name for name in hosted_lanes}}
+    local = {
+        name: _local_backend_fingerprint(replica_snapshot, backend)
+        for name, backend in backends.items()
+    }
+    return proxied_names(
+        mesh_snapshot,
+        lanes,
+        local_fingerprints=local,
+        hosted=hosted,
+        pooled_lanes=pooled,
+        plain_roles=_forwardable_roles(table, here),
+    )
+
+
+def _forwardable_roles(table: RoutingTable, here: frozenset[str]) -> dict[str, str]:
+    """Unhosted role name -> the role a plain request for it is placed as.
+
+    The request path's own gate (issue #349), so ``proxied`` never lists a
+    role :func:`handle_post` would not forward. A role not hosted here is
+    forwarded only when :func:`infeasible_owner` resolves its name to a
+    backend declared infeasible on this box, and it is then placed as THAT
+    backend's role. A role that is merely unwired is absent: its request is
+    answered 404, or by the backend its alias falls back to. Hosted roles
+    are not here: see :func:`_pooled_roles`.
+    """
+    from lobes.roles import BACKEND_ROLE, MEMBER_LANE_EXCLUDED_ROLES, ROLE_BACKEND
+
+    out: dict[str, str] = {}
+    for role in ROLE_BACKEND:
+        if role in MEMBER_LANE_EXCLUDED_ROLES or role in here:
+            continue
+        owner = infeasible_owner(table, role)
+        if owner is not None:
+            out[role] = BACKEND_ROLE.get(owner, owner)
+    return out
+
+
+def _pooled_roles(table: RoutingTable, here: frozenset[str]) -> dict[str, str]:
+    """Hosted role name -> the checkpoint its local backend serves.
+
+    A role hosted here is pooled: a member takes over when the local backend
+    fails. It is listed only for a member announcing the SAME checkpoint,
+    since a failover to another checkpoint is not this role's capacity (the
+    pool itself has no such gate; that gap is reported separately). A role
+    whose name the table does not resolve to its own backend (a request for
+    it is 404 ``model_not_found``, or served by another backend) is absent.
+    """
+    from lobes.roles import MEMBER_LANE_EXCLUDED_ROLES, ROLE_BACKEND
+
+    out: dict[str, str] = {}
+    for role, backend in ROLE_BACKEND.items():
+        if role in MEMBER_LANE_EXCLUDED_ROLES or role not in here:
+            continue
+        if is_unknown_model(table, role):
+            continue
+        owners = order_backends(table, resolve_model(table, role))
+        if owners and owners[0].name == backend:
+            out[role] = owners[0].served_name
+    return out
 
 
 def _published_capacity(table: RoutingTable, cfg: ServerConfig, name: str) -> dict[str, float]:
@@ -5704,6 +5886,10 @@ class _Handler(BaseHTTPRequestHandler):
     # coarse `loaded` proxy (the offline/unit path). Read only via .current()
     # (socket-free); the POST hot path never touches it.
     readiness_cache: ReadinessCache | None = None
+    # Background probe readings behind GET /status (issue #349). None → the
+    # handler probes the hosted backends inline (every hand-built handler and
+    # the unit suites), exactly as before the cache existed.
+    status_probe_cache: StatusProbeCache | None = None
     # Collapsed auth-rejection logging (#228). `None` on every hand-built
     # handler and in the unit suites — every rejection then logs plainly,
     # exactly as it did before this existed.
@@ -5929,6 +6115,9 @@ class _Handler(BaseHTTPRequestHandler):
             read_sampled_at = getattr(self.pressure_cache, "sampled_at", None)
             sampled_at = read_sampled_at() if callable(read_sampled_at) else SAMPLE_TIME_UNKNOWN
             pressure = self._current_pressure()
+            # Backend rows come from the background status-probe cache when
+            # one is wired (#349), so no probe runs on this request; the mesh
+            # snapshot lets admission count what verified members serve here.
             self._send_json(
                 200,
                 fleet_status_payload(
@@ -5939,6 +6128,9 @@ class _Handler(BaseHTTPRequestHandler):
                     pooled=_role_is_pooled(
                         self.table, "main", self.replica_snapshot, mesh_snapshot
                     ),
+                    probe_cache=self.status_probe_cache,
+                    mesh_snapshot=mesh_snapshot,
+                    replica_snapshot=self.replica_snapshot,
                 ),
             )
         elif route == "/v1/models":
@@ -7207,6 +7399,7 @@ def _make_handler(
     counter: DispatchCounter | None = None,
     mesh_routes: MeshRoutes | None = None,
     mesh_snapshot_holder: SnapshotHolder | None = None,
+    status_probe_cache: StatusProbeCache | None = None,
 ) -> type[_Handler]:
     bound = type(
         "_BoundHandler",
@@ -7217,6 +7410,7 @@ def _make_handler(
             "pressure_cache": pressure_cache,
             "thermal_latch": ThermalLatch(),
             "readiness_cache": readiness_cache,
+            "status_probe_cache": status_probe_cache,
             # One per server, shared across handler threads (#228).
             "rejection_log": RejectionLog(),
             "peer_specs": peer_specs,
@@ -7351,6 +7545,12 @@ def serve(table: RoutingTable, cfg: ServerConfig) -> None:  # pragma: no cover
     # One pressure cache per process: a background daemon thread refreshes it so
     # the 150 ms sample never lands on the request path.
     pressure_cache = PressureCache()
+    # One status-probe cache per process (issue #349): a daemon thread per
+    # hosted backend keeps its /health + /metrics reading fresh, so GET /status
+    # answers from memory and one black-holed backend cannot hold the answer
+    # for the probe timeout. Started first, so the first readings land while
+    # the readiness seed below runs.
+    status_probe_cache = StatusProbeCache({b.name: b.base_url for b in table.backends})
     # One readiness cache per process (issue #92). Construction seeds every backend
     # to None (unknown) WITHOUT probing, so we do ONE bounded synchronous refresh
     # BEFORE binding — otherwise /v1/models would advertise nothing until the
@@ -7429,6 +7629,7 @@ def serve(table: RoutingTable, cfg: ServerConfig) -> None:  # pragma: no cover
             dispatch_counter(replica_caches),
             mesh_routes,
             mesh_snapshot_holder=holder if mesh_routes is not None else None,
+            status_probe_cache=status_probe_cache,
         ),
     )
     sys.stderr.write(f"[gateway] listening on {cfg.host}:{cfg.port}\n")
@@ -7439,6 +7640,7 @@ def serve(table: RoutingTable, cfg: ServerConfig) -> None:  # pragma: no cover
         # never blocks exit. Mirrors ReadinessCache's own stop() contract.
         for cache in replica_caches.values():
             cache.stop()
+        status_probe_cache.stop()
         # Stop the mesh heartbeat thread when the server exits.
         if mesh_routes is not None:
             mesh_routes._stop.set()  # noqa: SLF001

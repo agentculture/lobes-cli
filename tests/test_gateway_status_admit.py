@@ -328,6 +328,7 @@ def test_the_documented_reasons_are_the_ones_status_can_emit() -> None:
         "shed:thermal",
         "shed:iowait",
         "waiting",
+        "unmeasured",
         "unreachable",
         "stale",
         "no-sample",

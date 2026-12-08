@@ -40,6 +40,10 @@ def _fmt(m: dict, field: str, *, thousands: bool = False) -> str:
     return f"{value:,}" if thousands else str(value)
 
 
+# Rows /status could not measure (issue #349): no fresh probe, or a failed one.
+_UNMEASURED_HEALTH = ("unknown", "error")
+
+
 def _agg_usage(backends: list[dict]) -> tuple[int, int, int, dict[str, int], set[str]]:
     """Sum tokens + finished requests across backends (the fleet's cumulative usage).
 
@@ -53,6 +57,10 @@ def _agg_usage(backends: list[dict]) -> tuple[int, int, int, dict[str, int], set
         m = b.get("metrics") or {}
         unknown = _metrics.unsupported_fields(m)
         incomplete |= {f for f in _USAGE_FIELDS if f in unknown}
+        if b.get("health") in _UNMEASURED_HEALTH:
+            # /status has no fresh reading of this backend (issue #349): its
+            # share of every usage total is missing, not zero.
+            incomplete |= set(_USAGE_FIELDS)
         prompt += int(m.get("prompt_tokens", 0) or 0)
         gen += int(m.get("generation_tokens", 0) or 0)
         succeeded += int(m.get("requests_succeeded", 0) or 0)
@@ -90,6 +98,37 @@ def _backend_line(b: dict) -> str:
     return " · ".join(parts)
 
 
+def _partial_note(backends: list, busy: dict) -> str:
+    """Why the busy totals are partial, or ``""`` when they are not.
+
+    Two causes, named apart: a backend whose engine exports no in-flight
+    counts, and a backend ``/status`` has no fresh reading of at all.
+    """
+    if not busy.get("partial"):
+        return ""
+    unmeasured = [
+        str(b.get("name", "?")) for b in backends if b.get("health") in _UNMEASURED_HEALTH
+    ]
+    measured = [b for b in backends if b.get("health") not in _UNMEASURED_HEALTH]
+    no_counts = any(
+        b.get("health") == "ok" and _queue_unreported(b.get("metrics")) for b in measured
+    )
+    causes = []
+    if unmeasured:
+        causes.append("not measured right now: " + ", ".join(unmeasured))
+    if no_counts or not unmeasured:
+        causes.append("a backend does not report in-flight counts")
+    return "    (partial — " + "; ".join(causes) + ")"
+
+
+def _queue_unreported(metrics: dict | None) -> bool:
+    """A healthy row whose engine gave no running or waiting count."""
+    if metrics is None:
+        return True
+    unsupported = _metrics.unsupported_fields(metrics)
+    return "running" in unsupported or "waiting" in unsupported
+
+
 def fleet_sections(status: dict) -> list[dict]:
     """Live sections from a gateway ``/status`` payload (the fleet case)."""
     backends = status.get("backends") or []
@@ -115,12 +154,7 @@ def fleet_sections(status: dict) -> list[dict]:
             "title": "Busy",
             "items": [
                 f"running: {int(busy.get('running', 0))}    "
-                f"waiting: {int(busy.get('waiting', 0))}"
-                + (
-                    "    (partial — a backend does not report in-flight counts)"
-                    if busy.get("partial")
-                    else ""
-                )
+                f"waiting: {int(busy.get('waiting', 0))}" + _partial_note(backends, busy)
             ],
         },
         {

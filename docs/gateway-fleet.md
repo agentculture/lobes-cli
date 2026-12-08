@@ -434,12 +434,40 @@ A pure-stdlib (`http.server` + `http.client`, no third-party deps) reverse proxy
   `/status` (the live fleet aggregate — see below).
   See [Supported catalog vs. warm backends](#supported-catalog-vs-warm-backends)
   for what `/v1/models` and `/v1/models/supported` each mean.
-- **`GET /status`** — a lobes-native (non-OpenAI) JSON aggregate the gateway
-  fans out to each backend's `/health` + `/metrics` and returns as
+- **`GET /status`** — a lobes-native (non-OpenAI) JSON aggregate of each
+  backend's `/health` + `/metrics`, returned as
   `{object: "lobes.fleet_status", default_model, busy: {running, waiting},
-  backends: [{name, task, served_name, health, metrics}], endpoints}`. The backends
+  backends: [{name, task, served_name, health, metrics, probed_at}], endpoints,
+  probe_max_age_s}`. The backends
   are internal-only, so the gateway is the only thing that can see them — this is
   the source for `lobes overview --live`.
+
+  **Readings from the background (issue #349).** The running gateway does not
+  probe a backend while it answers `/status`: one daemon thread per hosted
+  backend probes it every 2 s (3 s timeout per request) and `/status` reports
+  the last reading, so it answers at once even when a backend's address drops
+  packets. The cost: every hosted backend now gets `GET /health` (and, when
+  healthy, `GET /metrics`) every 2 s for as long as the gateway runs; before
+  0.100.0 they were probed only when `/status` was read. Each row's
+  `probed_at` is when its probe finished (RFC 3339, UTC; `null` before the
+  first probe). A reading older than `probe_max_age_s` (`10.0`, above the
+  slowest refresh of a backend that answers: 2 s + 2 × 3 s), or not taken
+  yet, reads `health: "unknown"` with `metrics: null`. `health` is one of:
+  `ok` (`/health` answered), `unreachable` (measured, did not answer),
+  `unknown` (no fresh reading) and `error` (the probe round failed
+  unexpectedly, so health could not be judged; the next round probes again).
+  A `/metrics` body that cannot be read or parsed does not change the
+  `/health` verdict: the row stays `ok` with `metrics: null`. Only `ok` is
+  healthy. `unknown`, `error` and an `ok` row with `metrics: null` add no
+  queue and mark `busy.partial`. There is one row per backend in the routing
+  table: every backend this box wires, including one declared infeasible
+  here, and each is probed.
+
+  **What `/status` exposes.** It is keyless and may be reached over a public
+  tunnel, so it carries no base URL and no mesh member origin or address. It
+  does carry backend names and served model ids, and, in `proxied`, mesh
+  member NAMES inside suffixed spellings such as `cortex-thor` — names that
+  `GET /capabilities` and `GET /v1/models` already show.
 
   **Non-vLLM backends and telemetry honesty.** Prometheus series are namespaced
   per engine (`vllm:*` vs llama.cpp's `llamacpp:*`), so a parser keyed on vLLM
@@ -465,7 +493,7 @@ A pure-stdlib (`http.server` + `http.client`, no third-party deps) reverse proxy
   | `admit` | bool | `true`: the gateway wants new work now. `false`: hold. |
   | `at` | string | When the pressure sample behind the answer was taken; when the gateway cannot say, when the status was computed. RFC 3339, UTC, to the second (`2026-11-26T12:00:00Z`). |
   | `stale_after_s` | float | Treat the answer as unknown once `at` is older than this (`10.0`, five 2 s pressure samples). |
-  | `reason` | string | Only when `admit` is `false`: `no-sample`, `stale`, `shed:swap`, `shed:thermal`, `shed:iowait`, `unreachable`, or `waiting`. |
+  | `reason` | string | Only when `admit` is `false`: `no-sample`, `stale`, `shed:swap`, `shed:thermal`, `shed:iowait`, `unmeasured`, `unreachable`, or `waiting`. |
 
   The rule, in reporting order:
 
@@ -475,8 +503,12 @@ A pure-stdlib (`http.server` + `http.client`, no third-party deps) reverse proxy
      a clock step → `stale`;
   3. the pressure policy would shed a full-tier request (`pressure.shed`) →
      `shed:<pressure.shed_signal>`;
-  4. no backend is healthy (`backends[].health`), which includes a fleet with
-     no backend → `unreachable`;
+  4. no hosted backend is healthy (`backends[].health` is `ok`), which
+     includes a fleet with no backend, **and** nothing is forwarded to the
+     mesh (`proxied` is empty or absent) → `unmeasured` when at least one
+     hosted row's health was not judged (`health: "unknown"`: just after
+     start, or its reading is too old; or `"error"`: the probe round failed),
+     so it might be healthy; else `unreachable` (judged, nothing answers);
   5. any backend reports a waiting queue (`busy.waiting > 0`) → `waiting`;
   6. otherwise admit.
 
@@ -493,6 +525,82 @@ A pure-stdlib (`http.server` + `http.client`, no third-party deps) reverse proxy
     waiting queue, so `waiting` cannot fire for it.
   - It is a full-tier answer. An explicit `hand` request is the servable floor
     and is served even while `admit` is `false`.
+  - It is **one answer for the whole gateway** (issue #349). A spelling
+    forwarded to a verified mesh member counts as capacity, so a gateway that
+    hosts nothing but forwards to the mesh admits; but `admit` does not know
+    which role or lane a caller needs, so it can say `true` while that one lane
+    is down. A caller that needs one lane looks for the exact `model` value it
+    will send in `proxied` (for example `gemma2-embed`, or `cortex`), or for a
+    `health: "ok"` row whose `served_name` is that value. Rows are keyed by
+    backend name (`primary`), never by role name: a role this box serves
+    itself (`cortex` on a box that hosts it) is in `proxied` only when a
+    member could take over, so `/status` alone does not say whether it is up.
+  - A gateway that hosts nothing still holds on its own pressure rules
+    (`no-sample`, `stale`, `shed:*`), although a forwarded request does not
+    pass through them.
+  - `waiting` sees the queues of hosted backends only, never a mesh member's.
+  - A mesh member that has just died still counts, for as long as routing
+    still forwards to it: its verified roles stay until the roster drops it
+    after `LOBES_MESH_MISSED_MAX` heartbeat ticks without an announcement,
+    one tick every `LOBES_MESH_HEARTBEAT_S` (defaults 3 and 60 s: up to
+    about 3 minutes).
+
+  **Proxy capacity (issue #349).** On a gateway with the mesh on, `/status`
+  carries `proxied`: sorted request spellings this gateway would forward to a
+  verified mesh member, for example
+  `["cortex", "gemma2-embed", "worker"]`. Each is decided by the same gate
+  and the same placement the matching request path uses, so every listed
+  spelling would be forwarded (for a role this box hosts: when its own
+  backend fails). `tests/test_gateway_status_proxy_shapes.py` holds this
+  for every role on every built-in shape. The list is not complete: the `<role>-<member>` member
+  lanes of members that agree with the plain pool, and the tier aliases
+  (`main`, `minor`, ...) that resolve to a listed role, are forwarded too but
+  not listed. What is listed:
+
+  - a role reached by `model` (`cortex`, `senses`, `muse`, `worker`,
+    `associate`, `hand`, `embedder`, `reranker`), in one of two cases:
+    - a request for the role's name resolves, on this box, to a backend
+      declared infeasible (`<PREFIX>_FEASIBLE=false`, what a shape that
+      drops a role renders), so the request is forwarded: the plain name,
+      when at least one member agrees on the fingerprint of the role the
+      request is placed as. That backend is usually the role's own, but
+      not always: on a box whose primary is infeasible and which wires no
+      `hand`, a `hand` request falls back to the primary and is forwarded
+      to a member that serves `cortex`;
+    - this box hosts the role: the plain name, when its pool holds a member
+      that serves the same checkpoint as the local backend (that member
+      takes over when the local backend fails; a member on another
+      checkpoint is not counted).
+
+    A role in neither case is not listed, whatever a member announces: a
+    request for it is answered 404, or by a local backend its name falls
+    back to. In every case `<role>-<member>` (for example `cortex-thor`) is
+    listed for each member that disagrees on the fingerprint and is
+    therefore reachable only by that name; the plain name is then not
+    forwarded (refused 404 on a box that does not host the role, served
+    only locally on one that does), so it is not listed. One more spelling
+    that is forwarded but not listed: a role name that is forwarded as
+    another role (the `hand` example above) when no member announces that
+    name itself;
+  - a specialist lane this box does not host (`gemma2-embed`, `stt-he`,
+    ...): its name, when a member serves the lane's own checkpoint;
+  - an embed or rerank lane this box hosts: its name, when the lane's pool
+    holds a member that serves the lane's own checkpoint (a failed local
+    lane fails over to it). The pool itself does not check the checkpoint
+    (a known gap, filed separately); this listing does, so a member on
+    another checkpoint is never counted;
+  - a decider domain: `decider:<domain>`, the `X-Lobes-Model` value on
+    `POST /v1/systemone`, when one member (or several identical ones) serves
+    it and this box does not; a conflict is refused 409 and not listed.
+
+  Never listed: `stt`/`tts` (an audio POST is not forwarded over the mesh),
+  `innereye` (never forwarded), an stt lane or decider domain this box hosts
+  (always served here), a member still in the boot window, a member
+  probed and unverified. "Verified" and "live" are routing's own: a member in
+  the roster whose `/capabilities` probe verified the name; see the limit
+  above for a member that has just died. Names only: no member origin or
+  address appears (a suffixed spelling carries a member's name). With the
+  mesh off the key is absent.
 
   A reader that finds no `admit` key treats the signal as **not available**:
   that is every gateway older than 0.99.0, and a payload built without a
@@ -516,6 +624,314 @@ docker: `lobes doctor`'s `gateway_version_match` check compares it against the
 CLI's own version and fails the run on a real mismatch (remediation: bump
 `MODEL_GEAR_VERSION` in `.env` and `docker compose up -d --build gateway`) —
 see [Verbs](#verbs) below.
+
+### Reading admit: for a caller
+
+This section is for a program that asks a lobes gateway "may I start work
+now?" before it sends a request. It stands alone; you do not need the rest of
+this file.
+
+**What to request.** `GET http://<gateway>/status`. No key is needed. The
+answer is JSON.
+
+**What deadline to use.** 1 second. From lobes 0.100.0 the gateway answers
+`/status` from readings it already holds: it does not contact any backend
+while it answers. Measured in a test script on one machine, with the real
+gateway handler and a loopback listener that accepts connections and never
+answers (standing in for a black-holed backend): 5 of 5 reads took 0.001 s;
+with the old inline probe the same 5 reads took 3.0 s each. On a live
+gateway this is NOT VERIFIED. Your deadline only has to cover the network
+between you and the gateway.
+
+**What to decide.** Read the fields in this order and stop at the first row
+that matches.
+
+| What you see | Decision |
+| --- | --- |
+| The request failed, timed out, or did not return HTTP 200 with a JSON object | Hold. Say "status could not be read". |
+| No `admit` field | The signal is not available (lobes older than 0.99.0). Hold, or use your own rule. |
+| `at` is older than `stale_after_s` seconds by your clock | Treat the answer as unknown: hold. (Your clock and the gateway's must agree to within a few seconds.) |
+| `admit: true` | Send. |
+| `admit: false`, `reason: "no-sample"` or `"stale"` | Hold. The gateway cannot measure its own load right now. |
+| `admit: false`, `reason` starts with `"shed:"` | Hold. The box is under memory, heat or disk pressure. Try again in a few seconds. |
+| `admit: false`, `reason: "unmeasured"` | Hold. The gateway could not judge its own backends (it just started, its readings are old, or a check failed) and nothing is served through the mesh. Try again in a few seconds. |
+| `admit: false`, `reason: "unreachable"` | Hold. Nothing on this gateway answers and nothing is served through the mesh. |
+| `admit: false`, `reason: "waiting"` | Hold. A hosted backend already has requests queued. |
+
+Any other `reason` value: hold.
+
+**The other fields.**
+
+- `proxied` (only when the gateway is in a mesh): request names another
+  machine can serve through this gateway, for example `"cortex"`,
+  `"gemma2-embed"`, `"cortex-thor"` or `"decider:triage"`. If the `model`
+  value you will send is in this list, another machine can serve it. The
+  list is not complete: a name missing from it may still be served (for
+  example the alias `main`, or a model this machine runs itself).
+- `backends`: one row per backend this machine's configuration wires,
+  including one it declares unable to run here. `health` is `"ok"`
+  (answered), `"unreachable"` (did not answer), `"unknown"` (no fresh
+  reading) or `"error"` (the check itself failed). Only `"ok"` means healthy.
+- `probed_at` (in each row): when that row was last checked. `null` means
+  never.
+- `probe_max_age_s`: a row is shown as `"unknown"` once its reading is older
+  than this many seconds (10). So a row that says `"ok"` was checked within
+  the last 10 seconds.
+
+**Two limits you must know.**
+
+1. `admit` is one answer for the whole gateway. It can be `true` while the one
+   model you need is down, because another model keeps the gateway admitting.
+   If you need one model, also check that its name is in `proxied`. If it is
+   not, `/status` does not tell you whether that model is up: send the
+   request and treat a 404 or a 503 as a hold. A 404 from the gateway
+   after `admit: true` says the gateway has no route for that model right
+   now (the machine that serves it may be away); it says nothing about
+   your request. Keep the work and try again later: do not drop it.
+2. A machine in the mesh that has just died can still be counted (and
+   requests are still sent to it) for up to about 3 minutes: until the mesh
+   drops it after 3 missed heartbeats of 60 seconds (the defaults of
+   `LOBES_MESH_MISSED_MAX` and `LOBES_MESH_HEARTBEAT_S`).
+
+**Examples.** Fields not needed for the decision are left out.
+
+A gateway that hosts nothing and serves everything through the mesh. Send:
+
+```json
+{"admit": true, "at": "2026-12-08T10:00:00Z", "stale_after_s": 10.0,
+ "backends": [{"name": "primary", "health": "unreachable", "probed_at": "2026-12-08T10:00:01Z"}],
+ "proxied": ["cortex", "gemma2-embed", "worker"]}
+```
+
+A gateway that has just started. Hold, try again in a few seconds:
+
+```json
+{"admit": false, "reason": "unmeasured", "at": "2026-12-08T10:00:00Z", "stale_after_s": 10.0,
+ "backends": [{"name": "primary", "health": "unknown", "probed_at": null}],
+ "proxied": []}
+```
+
+A gateway whose only backend is down and which has no mesh. Hold:
+
+```json
+{"admit": false, "reason": "unreachable", "at": "2026-12-08T10:00:00Z", "stale_after_s": 10.0,
+ "backends": [{"name": "primary", "health": "unreachable", "probed_at": "2026-12-08T10:00:01Z"}]}
+```
+
+A busy gateway. Hold:
+
+```json
+{"admit": false, "reason": "shed:swap", "at": "2026-12-08T10:00:00Z", "stale_after_s": 10.0,
+ "backends": [{"name": "primary", "health": "ok", "probed_at": "2026-12-08T10:00:01Z"}]}
+```
+
+An answer read at 10:00:30 whose `at` says 10:00:00. Older than
+`stale_after_s` (10): treat as unknown and hold, whatever `admit` says:
+
+```json
+{"admit": true, "at": "2026-12-08T10:00:00Z", "stale_after_s": 10.0}
+```
+
+### Rolling this change out to a gateway, and back
+
+This section tells an operator how to bring ONE running gateway from lobes
+0.99.0 to 0.100.0 (the release with the background `/status` readings and the
+proxy capacity), and how to return it to 0.99.0. It stands alone. Only the
+gateway container changes; no model lane is stopped or rebuilt.
+
+The way back does not need PyPI: before upgrading you keep a copy of `.env`
+and a second name (a tag) for the running gateway image, and the way back
+uses those two. These are the same two things `lobes rollout` keeps for each
+member (`lobes/rollout/_member_step.py`, `lobes/rollout/_rollback.py`);
+`lobes rollout` itself works on residents over SSH and is
+DECLARED/UNVALIDATED (see [`docs/rollout.md`](rollout.md)), so this section
+uses the plain commands.
+
+**Before you start.**
+
+- Run every command on the machine whose gateway you upgrade, as the user
+  who runs lobes there.
+- The deployment folder is `~/.lobes`. If `echo "${LOBES_DIR:-unset}"` prints
+  anything but `unset`, use what it prints everywhere this section says
+  `~/.lobes`.
+- `PORT` below is the gateway port: the number after `VLLM_PORT=` in Step 2,
+  or `8000` when Step 2 prints nothing.
+- Run the steps in order. If a step does not print what it says, stop and
+  report what it printed.
+
+**Check the starting point.**
+
+**Step 1.** `lobes --version`
+
+Expected: `lobes 0.99.0`
+
+**Step 2.** `grep '^VLLM_PORT=' ~/.lobes/.env`
+
+Expected: one line such as `VLLM_PORT=8001`, or nothing (then PORT is
+8000).
+
+**Step 3.** `curl -s localhost:PORT/health`
+
+Expected: JSON containing `"version": "0.99.0"`
+
+**Keep what the way back needs.**
+
+**Step 4.** `cp -p ~/.lobes/.env ~/.lobes/.env.bak-0.99.0-manual`
+
+Expected: no output.
+
+**Step 5.** `grep '^MODEL_GEAR_VERSION=' ~/.lobes/.env.bak-0.99.0-manual`
+
+Expected: `MODEL_GEAR_VERSION=0.99.0`
+
+**Step 6.** `docker inspect --format '{{.Config.Image}}' model-gear-gateway`
+
+Expected: one name, for example `lobes-gateway`. Write it down: it is
+`GATEWAY_IMAGE` in Step R3. (NOT VERIFIED: the exact name on your machine;
+it is whatever this command prints.)
+
+**Step 7.** `docker tag "$(docker inspect --format '{{.Image}}' model-gear-gateway)" lobes-gateway:0.99.0`
+
+Expected: no output.
+
+**Step 8.** `docker image ls lobes-gateway`
+
+Expected: a row whose TAG is `0.99.0`.
+
+**Upgrade.**
+
+**Step 9.** `uv tool install lobes-cli==0.100.0`
+
+Expected: a line saying lobes-cli 0.100.0 was installed. This is the
+command when `uv tool list` names `lobes-cli`. When it does not, lobes was
+installed with `pip`: run `pip install lobes-cli==0.100.0` instead.
+
+**Step 10.** `lobes --version`
+
+Expected: `lobes 0.100.0`
+
+**Step 11.** `lobes doctor --repin-version`
+
+Expected: the normal doctor report, then a section headed
+`version re-pin (DRY RUN — re-run with --apply to write):` naming
+`MODEL_GEAR_VERSION`. Nothing is written.
+
+**Step 12.** `lobes doctor --repin-version --apply`
+
+Expected: a section headed `version re-pin applied:`. The command may
+end with a non-zero exit code, because its `gateway_version_match` check
+still sees the old gateway running. That is expected; Step 13 is the
+real check.
+
+**Step 13.** `grep '^MODEL_GEAR_VERSION=' ~/.lobes/.env`
+
+Expected: `MODEL_GEAR_VERSION=0.100.0`
+
+Note: `MODEL_GEAR_VERSION` is not only the gateway's pin. The images
+built from `Dockerfile.realtime`, `Dockerfile.decider`,
+`Dockerfile.decider-vllm`, `Dockerfile.embed-st`, `Dockerfile.chatterbox`,
+`Dockerfile.chatterbox-ml` and `Dockerfile.bluetts` read it too. From now
+on, any `lobes up <role> --build` or `lobes fleet up` that builds one of
+them builds it with 0.100.0. Step R1 puts the old pin back.
+
+**Step 14.** `lobes up gateway --build`
+
+Expected: the plan (what it would run). Nothing changes.
+
+**Step 15.** `lobes up gateway --build --apply`
+
+Expected: the gateway image is built and the gateway container is
+recreated. If the build fails, the old gateway keeps running: stop here,
+run Steps R1 and R2 only (they put the old pin back; the running gateway
+needs nothing more), and report what the build printed. When it succeeds, run `date` and write the time down:
+the waits below count from it.
+
+**Check the upgrade.**
+
+**Step 16.** `curl -s localhost:PORT/health`
+
+Expected: JSON containing `"version": "0.100.0"`. If it still says
+`0.99.0`, or still does not answer when you run it again 30 seconds
+after the time you wrote down, the upgrade did not take:
+report what it printed and go to Step R1.
+
+**Step 17.** `curl -s -o /dev/null -w '%{http_code} %{time_total}\n' localhost:PORT/status`
+
+Expected: `200` and a time well under 1 second, for example
+`200 0.002`.
+
+**Step 18.** `curl -s localhost:PORT/status | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("admit"), d.get("reason"), d.get("probe_max_age_s"), d.get("proxied"))'`
+
+Expected: four values: `True` or `False`; the reason (`None` when
+admitting); `10.0`; the `proxied` list (`None` on a gateway that is not
+in a mesh). The third value `10.0` is what shows the upgrade is in place.
+Then judge by the reason, not by `True` or `False` alone:
+
+- `True None`: done, go to Step 19.
+- `False unmeasured`: normal in the first seconds after Step 15. Wait 5
+  seconds (`sleep 5`) and run it again. If it still says `unmeasured` one
+  minute after the time you wrote down, report what it printed and go to
+  Step R1.
+- `False` with a reason that starts with `shed:`, or `no-sample`, `stale`
+  or `waiting`: the upgrade worked. The machine is busy or under pressure
+  right now, as it could be on any day. Do not roll back. Go to Step 19,
+  and report the reason.
+- `False unreachable`: look at the fourth value. A gateway "hosts
+  nothing" when its models all run on other machines: before the upgrade
+  its `/status` said `admit: false` with reason `unreachable` while
+  requests through it worked. On such a gateway that is in a mesh, the
+  list must now name what the mesh serves and the first value must be
+  `True`. The mesh may need up to 3 minutes to check its members again,
+  so run the step again each minute. If it is still `False unreachable`
+  with an empty list 3 minutes after the time you wrote down, report what
+  it printed and go to Step R1. On a gateway that runs its own models,
+  `False unreachable` means those models are down, which this upgrade
+  does not change: report it and go to Step 19.
+
+**Step 19.** `lobes doctor`
+
+Expected: a line
+`[ok] gateway_version_match: gateway and CLI both report lobes-cli 0.100.0`
+
+**Return to 0.99.0.** These steps use only the copies from Steps 4 and 7;
+they do not download anything.
+
+**Step R1.** `cp -p ~/.lobes/.env.bak-0.99.0-manual ~/.lobes/.env`
+
+Expected: no output.
+
+**Step R2.** `grep '^MODEL_GEAR_VERSION=' ~/.lobes/.env`
+
+Expected: `MODEL_GEAR_VERSION=0.99.0`
+
+**Step R3.** `docker tag lobes-gateway:0.99.0 GATEWAY_IMAGE`
+
+(`GATEWAY_IMAGE` is the name Step 6 printed.) Expected: no output.
+
+**Step R4.** `lobes up gateway --apply`
+
+Do NOT add `--build`: a build would install lobes-cli from PyPI again.
+Expected: the gateway container is recreated from the image tagged in
+Step R3. (NOT VERIFIED on a live machine: that compose recreates from the
+retagged image without building. `lobes rollout rollback` relies on the
+same behaviour and is unit-tested only.)
+
+**Step R5.** `curl -s localhost:PORT/health`
+
+Expected: JSON containing `"version": "0.99.0"`
+
+After Step R5 the gateway is back: `/status` has no `proxied`, `probed_at` or
+`probe_max_age_s`, a proxy-only gateway holds `unreachable` again, and
+`/status` again waits up to 3 s for a backend that does not answer.
+
+The CLI on the machine is still 0.100.0, so `lobes doctor` now reports a
+version mismatch for `gateway_version_match`. Do NOT run
+`lobes doctor --repin-version --apply` while the CLI is 0.100.0: it would pin
+0.100.0 again. To put the CLI back too, run `uv tool install lobes-cli==0.99.0`
+(this one does need PyPI; the gateway does not depend on it).
+
+NOT VERIFIED: none of these steps was run against a live gateway for this
+release.
 
 ### Advertised evidence: memory
 

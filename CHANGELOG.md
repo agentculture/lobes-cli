@@ -4,6 +4,35 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.100.0] - 2026-12-08
+
+### Added
+
+- Gateway `GET /status` carries `proxied` on a gateway with the mesh on (issue #349): sorted request spellings this gateway would forward to a verified mesh member, each decided by the same placement its request path uses — a plain role only when a request for it here is really forwarded (the role's name resolves here to a backend declared infeasible, its own or one it falls back to, and a member agrees on the fingerprint of the role it is placed as) or pooled (this box hosts the role and a member serves the same checkpoint as the local backend, so it takes over when the local backend fails); a role in neither case is not listed, since its request is answered 404 or by a local backend its name falls back to (`tests/test_gateway_status_proxy_shapes.py` walks every role on every built-in shape against the real request path), `<role>-<member>` for a member reachable only under that name, a lane not hosted here on its own checkpoint, an embed/rerank lane hosted here whose pool holds a member on the lane's own checkpoint (a failed local lane fails over to it), and `decider:<domain>` when the domain is forwarded (not on a 409 conflict). Never `stt`/`tts` or `innereye`, never an stt lane or decider domain hosted here (always served here). Not complete: agreeing members' `<role>-<member>` lanes and tier aliases are forwarded but not listed. Names only, no member origin or address; a suffixed spelling carries a member name, as `/capabilities` and `/v1/models` already do. Absent with the mesh off.
+- Gateway `GET /status` backend rows carry `probed_at` (RFC 3339, UTC, when the row's probe finished; `null` before the first) and the payload carries `probe_max_age_s` (10.0).
+- Admission reason `unmeasured`: no hosted backend is healthy, at least one was not judged (`unknown`: no fresh reading; `error`: the probe round failed), and nothing is forwarded to the mesh. Distinct from `unreachable` (judged, nothing answers).
+- `docs/gateway-fleet.md`: "Reading admit: for a caller" (what to request, a 1 s deadline, the decision table, examples) and "Rolling this change out to a gateway, and back" (numbered steps with expected output; the way back uses a kept `.env` copy and a tagged gateway image, not PyPI).
+
+### Changed
+
+- Every hosted backend is now probed (`GET /health`, then `GET /metrics` when healthy) every 2 s for as long as the gateway runs, by one daemon thread per backend (`StatusProbeCache`, `lobes/gateway/_status_probes.py`). Before, backends were probed only when `/status` was read.
+- What callers and peers reading `/status` will notice:
+  - `admit` can be `false` with reason `unmeasured` for the first seconds after the gateway starts, and whenever a hosted row has no reading younger than 10 s.
+  - `health` has two new values: `unknown` (no fresh reading) and `error` (the probe round failed unexpectedly, so health was not judged). A reader comparing against `ok` reads both as not ready, as `ReplicaCache` on peers does. Both mark `busy.partial`, as does an `ok` row with `metrics: null`.
+  - Readings, including the `metrics` a peer's `ReplicaCache` ranks by, may be up to 10 s old (normally about 2 s).
+  - `proxied` (and so `admit`) carries the mesh verification's staleness: a member that has just died still counts until the roster drops it, after `LOBES_MESH_MISSED_MAX` heartbeat ticks of `LOBES_MESH_HEARTBEAT_S` (defaults 3 × 60 s, up to about 3 minutes) — the same window routing has.
+- `lobes overview --live` names unmeasured backends as a cause of partial busy totals, next to a backend that reports no in-flight counts when both apply.
+
+### Fixed
+
+- Gateway admission (issue #349): rule 4 no longer holds on a gateway that hosts no healthy backend but forwards to verified mesh members; it holds only when no hosted backend is healthy AND nothing is forwarded. Every other rule (`no-sample`, `stale`, `shed:*`, `waiting`) and their order are unchanged. `admit` stays one answer for the whole gateway and can be true while the one lane a caller needs is down; documented in `lobes/gateway/_admission.py` and `docs/gateway-fleet.md`.
+- Gateway `GET /status` answers without waiting on a backend probe (issue #349): one backend whose address drops packets no longer holds every `/status` for the 3 s probe timeout (measured in a test script with the real handler and a loopback listener that never answers: 3.0 s before, 0.001 s after; a live gateway NOT VERIFIED).
+- A probe round that raises an unexpected exception records `health: "error"` and the thread keeps probing, so the row recovers when the backend does; a clock that raises records nothing for that round and the thread goes on. A `/metrics` body that cannot be parsed keeps the `/health` verdict (`ok`, `metrics: null`) instead of failing the round.
+- Background probes, from a review of this change (issue #349): a `/metrics` response cut short mid-body (`IncompleteRead`) keeps the `/health` verdict instead of reading the backend `unreachable` (`http_get_text` now really never raises); each probe request is bounded in total, not only between bytes, so a backend that drips bytes cannot hold its probe thread; `/status` reads its clock after copying the readings, so a probe that publishes at that moment is no longer taken for a clock that stepped back (`unknown`, and a needless `unmeasured` hold on a one-backend gateway); a probe left in flight by a stopped generation of threads cannot overwrite a newer reading.
+- `lobes overview --live`: usage totals are marked incomplete when a backend is `unknown` or `error`, instead of counting it as zero.
+- `docs/gateway-fleet.md`, rollout Step 18: a hold for pressure or a queue (`shed:*`, `no-sample`, `stale`, `waiting`) after the upgrade is not a failed upgrade and no longer sends the operator to the rollback.
+- `lobes._metrics`: vLLM and llama.cpp sums that overflow the float range (two finite `1e308` samples) no longer raise `OverflowError`; the field is omitted and named in `unsupported`.
+
 ## [0.99.0] - 2026-11-26
 
 ### Added

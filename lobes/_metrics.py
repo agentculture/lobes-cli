@@ -20,8 +20,10 @@ field that is present is measured, and ``0`` always means idle — never
 
 from __future__ import annotations
 
+import http.client
 import json
 import math
+import time
 import urllib.request
 
 # Cap a single GET body so a misbehaving backend can't stress memory/latency. A
@@ -137,16 +139,25 @@ def _parse_vllm(samples: list) -> dict:
         elif name == _SUCCESS:
             reason = _label(labels, "finished_reason") or "?"
             by_reason[reason] = by_reason.get(reason, 0.0) + val
-    out = {
-        "running": int(sums["running"]),
-        "waiting": int(sums["waiting"]),
-        "prompt_tokens": int(sums["prompt_tokens"]),
-        "generation_tokens": int(sums["generation_tokens"]),
-        "requests_succeeded": int(sum(by_reason.values())),
-        "by_finish_reason": {k: int(v) for k, v in by_reason.items() if v},
+    counts = {
+        "running": sums["running"],
+        "waiting": sums["waiting"],
+        "prompt_tokens": sums["prompt_tokens"],
+        "generation_tokens": sums["generation_tokens"],
+        "requests_succeeded": sum(by_reason.values()),
     }
+    out: dict = {field: int(v) for field, v in counts.items() if math.isfinite(v)}
+    out["by_finish_reason"] = {k: int(v) for k, v in by_reason.items() if v and math.isfinite(v)}
     if kv is not None:
         out["kv_cache_usage"] = round(kv, 3)
+    # Finite samples can still SUM past the float range (issue #349: two 1e308
+    # samples make inf, and int(inf) raised OverflowError out of the probe).
+    # Such a total is not a measurement: its key is omitted and named in
+    # ``unsupported``, the same honesty rule the other engines follow. A sane
+    # scrape never takes this branch, so the historical vLLM shape is unchanged.
+    overflowed = [field for field, v in counts.items() if not math.isfinite(v)]
+    if overflowed:
+        out["unsupported"] = overflowed
     return out
 
 
@@ -168,7 +179,9 @@ def _parse_llamacpp(samples: list) -> dict:
             kv = val if kv is None else max(kv, val)
     out: dict = {"engine": ENGINE_LLAMACPP}
     for field in _ALL_FIELDS:
-        if field in sums:
+        # A sum past the float range is not a measurement (issue #349): the
+        # field is left out, so ``unsupported`` below names it.
+        if field in sums and math.isfinite(sums[field]):
             out[field] = int(sums[field])
     if kv is not None:
         out["kv_cache_usage"] = round(kv, 3)
@@ -207,26 +220,59 @@ def unsupported_fields(metrics: dict | None) -> frozenset[str]:
 
 
 def http_get_text(
-    url: str, *, timeout: float = 3.0, max_bytes: int = _MAX_BODY_BYTES
+    url: str,
+    *,
+    timeout: float = 3.0,
+    max_bytes: int = _MAX_BODY_BYTES,
+    total_timeout: float | None = None,
 ) -> str | None:
     """Best-effort GET → body text, or ``None`` if unreachable / non-2xx / oversized.
 
     Reads at most ``max_bytes`` (+1 to detect overflow): an over-cap body is treated
     as unavailable rather than buffered whole, so a misbehaving backend can't stress
-    memory. Never raises.
+    memory. Never raises: a response cut short mid-body (``IncompleteRead``, an
+    ``http.client.HTTPException`` that is not an ``OSError``) is ``None`` too.
+
+    *timeout* is the socket's inactivity timeout: a peer that keeps sending a
+    little, often enough, never trips it. *total_timeout* (issue #349) bounds
+    the whole exchange instead: once that many seconds have passed the body is
+    abandoned and the answer is ``None``. The check runs between reads, so the
+    call returns within *total_timeout* plus one *timeout* (name resolution
+    is outside both). ``None`` keeps the single unbounded read.
     """
+    deadline = None if total_timeout is None else time.monotonic() + total_timeout
     try:
         with urllib.request.urlopen(
             url, timeout=timeout
         ) as r:  # nosec B310 - http(s) only, fixed scheme
             if not (200 <= r.status < 300):
                 return None
-            data = r.read(max_bytes + 1)
-            if len(data) > max_bytes:
-                return None  # oversized → best-effort fail rather than buffer it whole
+            data = _read_capped(r, max_bytes + 1, deadline)
+            if data is None or len(data) > max_bytes:
+                return None  # oversized or out of time → fail rather than buffer or wait
             return data.decode("utf-8", errors="replace")
-    except (OSError, ValueError):  # URLError is an OSError subclass — covered
+    except (OSError, ValueError, http.client.HTTPException):  # URLError is an OSError
         return None
+
+
+_READ_CHUNK = 65536
+
+
+def _read_capped(response, limit: int, deadline: float | None) -> bytes | None:
+    """Up to *limit* bytes of *response*; ``None`` when *deadline* passes first."""
+    if deadline is None:
+        return response.read(limit)
+    chunks: list[bytes] = []
+    size = 0
+    while size < limit:
+        if time.monotonic() > deadline:
+            return None
+        chunk = response.read1(min(_READ_CHUNK, limit - size))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        size += len(chunk)
+    return b"".join(chunks)
 
 
 def http_get_json(url: str, *, timeout: float = 3.0) -> dict | None:
@@ -241,21 +287,43 @@ def http_get_json(url: str, *, timeout: float = 3.0) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def health_ok(base_url: str, *, timeout: float = 3.0) -> bool:
+def health_ok(base_url: str, *, timeout: float = 3.0, total_timeout: float | None = None) -> bool:
     """True when ``<base_url>/health`` returns 2xx."""
-    return http_get_text(base_url.rstrip("/") + "/health", timeout=timeout) is not None
+    url = base_url.rstrip("/") + "/health"
+    return http_get_text(url, timeout=timeout, total_timeout=total_timeout) is not None
 
 
-def probe_backend(base_url: str, *, timeout: float = 3.0) -> dict:
+def probe_backend(
+    base_url: str, *, timeout: float = 3.0, total_timeout: float | None = None
+) -> dict:
     """Live ``{health, metrics}`` for one backend base URL (best-effort, never raises).
 
     ``health`` is ``"ok"`` / ``"unreachable"``; ``metrics`` is the parsed dict, or
-    ``None`` when ``/metrics`` is unreachable (an engine can be loading or down).
+    ``None`` when ``/metrics`` is unreachable, cut short, too slow or cannot be
+    parsed (an engine can be loading or down): the ``/health`` verdict already
+    in hand is kept. *total_timeout* bounds each of the two requests as
+    :func:`http_get_text` describes.
     """
     base = base_url.rstrip("/")
-    if not health_ok(base, timeout=timeout):
+    if not health_ok(base, timeout=timeout, total_timeout=total_timeout):
         # Short-circuit: a down backend has no useful /metrics, so skip the second
         # request (halves the timeout cost for a dead backend).
         return {"health": "unreachable", "metrics": None}
-    raw = http_get_text(base + "/metrics", timeout=timeout)
-    return {"health": "ok", "metrics": parse_metrics(raw) if raw is not None else None}
+    raw = http_get_text(base + "/metrics", timeout=timeout, total_timeout=total_timeout)
+    return {"health": "ok", "metrics": _parse_or_none(raw)}
+
+
+def _parse_or_none(raw: str | None) -> dict | None:
+    """``parse_metrics(raw)``, or ``None`` when there is no body or it cannot be parsed.
+
+    The ``/health`` verdict is already in hand when this runs (issue #349): a
+    scrape that cannot be read must not turn a backend that answered into a
+    failed probe. ``None`` is what an engine with no ``/metrics`` already
+    reports; ``/status`` then marks the busy total partial.
+    """
+    if raw is None:
+        return None
+    try:
+        return parse_metrics(raw)
+    except (ValueError, ArithmeticError, KeyError, TypeError):
+        return None
