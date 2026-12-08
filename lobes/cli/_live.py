@@ -40,6 +40,10 @@ def _fmt(m: dict, field: str, *, thousands: bool = False) -> str:
     return f"{value:,}" if thousands else str(value)
 
 
+# Rows /status could not measure (issue #349): no fresh probe, or a failed one.
+_UNMEASURED_HEALTH = ("unknown", "error")
+
+
 def _agg_usage(backends: list[dict]) -> tuple[int, int, int, dict[str, int], set[str]]:
     """Sum tokens + finished requests across backends (the fleet's cumulative usage).
 
@@ -53,6 +57,10 @@ def _agg_usage(backends: list[dict]) -> tuple[int, int, int, dict[str, int], set
         m = b.get("metrics") or {}
         unknown = _metrics.unsupported_fields(m)
         incomplete |= {f for f in _USAGE_FIELDS if f in unknown}
+        if b.get("health") in _UNMEASURED_HEALTH:
+            # /status has no fresh reading of this backend (issue #349): its
+            # share of every usage total is missing, not zero.
+            incomplete |= set(_USAGE_FIELDS)
         prompt += int(m.get("prompt_tokens", 0) or 0)
         gen += int(m.get("generation_tokens", 0) or 0)
         succeeded += int(m.get("requests_succeeded", 0) or 0)
@@ -88,10 +96,6 @@ def _backend_line(b: dict) -> str:
     if b.get("served_name"):
         parts.append(str(b["served_name"]))
     return " · ".join(parts)
-
-
-# Rows /status could not measure (issue #349): no fresh probe, or a failed one.
-_UNMEASURED_HEALTH = ("unknown", "error")
 
 
 def _partial_note(backends: list, busy: dict) -> str:

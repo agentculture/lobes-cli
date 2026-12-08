@@ -4674,9 +4674,11 @@ def fleet_status_payload(
     ``_replicas.py`` reads an absent capacity as uncalibrated rather than as
     zero. See :func:`_published_capacity` for what is deliberately withheld.
     """
-    now = clock()
     members = list(table.backends)
-    results = _status_readings(members, probe, probe_cache, now)
+    # The readings first, the time after: a probe that publishes in between
+    # is then never newer than `now` (see StatusProbeCache.readings).
+    results = _status_readings(members, probe, probe_cache, clock)
+    now = clock()
     backends, busy, waiting = _status_rows(table, cfg, members, results)
     payload = {
         "object": "lobes.fleet_status",
@@ -4725,7 +4727,7 @@ def _status_readings(
     members: list[Backend],
     probe,
     probe_cache: StatusProbeCache | None,
-    now: float,
+    clock: Callable[[], float],
 ) -> list[dict]:
     """One ``{health, metrics[, probed_at]}`` per backend, in *members* order.
 
@@ -4733,7 +4735,7 @@ def _status_readings(
     inline parallel probe bounded by :data:`_STATUS_PROBE_TIMEOUT`.
     """
     if probe_cache is not None:
-        readings = probe_cache.readings(now)
+        readings = probe_cache.readings(clock)
         return [readings.get(b.name) or unknown_reading() for b in members]
     if not members:
         return []

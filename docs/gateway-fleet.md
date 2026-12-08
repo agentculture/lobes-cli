@@ -684,7 +684,10 @@ Any other `reason` value: hold.
    model you need is down, because another model keeps the gateway admitting.
    If you need one model, also check that its name is in `proxied`. If it is
    not, `/status` does not tell you whether that model is up: send the
-   request and treat a 404 or a 503 as a hold.
+   request and treat a 404 or a 503 as a hold. A 404 from the gateway
+   after `admit: true` says the gateway has no route for that model right
+   now (the machine that serves it may be away); it says nothing about
+   your request. Keep the work and try again later: do not drop it.
 2. A machine in the mesh that has just died can still be counted (and
    requests are still sent to it) for up to about 3 minutes: until the mesh
    drops it after 3 missed heartbeats of 60 seconds (the defaults of
@@ -861,17 +864,29 @@ Expected: `200` and a time well under 1 second, for example
 
 Expected: four values: `True` or `False`; the reason (`None` when
 admitting); `10.0`; the `proxied` list (`None` on a gateway that is not
-in a mesh). In the first seconds after Step 15 you may see
-`False unmeasured`: wait 5 seconds (`sleep 5`) and run it again. If it
-still says `unmeasured` one minute after the time you wrote down, report what it printed and go to
-Step R1. A gateway
-"hosts nothing" when its models all run on other machines: before the
-upgrade its `/status` said `admit: false` with reason `unreachable` while
-requests through it worked. On such a gateway that is in a mesh, the first
-value must now be `True` and the
-list must name what the mesh serves; the mesh may need up to 3 minutes
-to check its members again, so if it is still `False` 3 minutes after
-the time you wrote down, report what it printed and go to Step R1.
+in a mesh). The third value `10.0` is what shows the upgrade is in place.
+Then judge by the reason, not by `True` or `False` alone:
+
+- `True None`: done, go to Step 19.
+- `False unmeasured`: normal in the first seconds after Step 15. Wait 5
+  seconds (`sleep 5`) and run it again. If it still says `unmeasured` one
+  minute after the time you wrote down, report what it printed and go to
+  Step R1.
+- `False` with a reason that starts with `shed:`, or `no-sample`, `stale`
+  or `waiting`: the upgrade worked. The machine is busy or under pressure
+  right now, as it could be on any day. Do not roll back. Go to Step 19,
+  and report the reason.
+- `False unreachable`: look at the fourth value. A gateway "hosts
+  nothing" when its models all run on other machines: before the upgrade
+  its `/status` said `admit: false` with reason `unreachable` while
+  requests through it worked. On such a gateway that is in a mesh, the
+  list must now name what the mesh serves and the first value must be
+  `True`. The mesh may need up to 3 minutes to check its members again,
+  so run the step again each minute. If it is still `False unreachable`
+  with an empty list 3 minutes after the time you wrote down, report what
+  it printed and go to Step R1. On a gateway that runs its own models,
+  `False unreachable` means those models are down, which this upgrade
+  does not change: report it and go to Step 19.
 
 **Step 19.** `lobes doctor`
 

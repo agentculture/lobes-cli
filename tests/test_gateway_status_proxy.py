@@ -699,8 +699,8 @@ def test_a_healthy_backend_with_unparsable_metrics_stays_ok(monkeypatch) -> None
     def broken(_raw):
         raise OverflowError("cannot parse")
 
-    monkeypatch.setattr(_metrics, "health_ok", lambda _base, timeout: True)
-    monkeypatch.setattr(_metrics, "http_get_text", lambda _url, timeout: "garbage")
+    monkeypatch.setattr(_metrics, "health_ok", lambda _base, **_kw: True)
+    monkeypatch.setattr(_metrics, "http_get_text", lambda _url, **_kw: "garbage")
     monkeypatch.setattr(_metrics, "parse_metrics", broken)
     assert _metrics.probe_backend(_BASE_URL, timeout=1.0) == {"health": _OK, "metrics": None}
 

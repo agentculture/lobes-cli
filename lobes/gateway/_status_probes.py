@@ -28,9 +28,13 @@ reports a backend as ``health: "unknown"`` (and ``metrics: None``) when it has
 not been probed yet, when its last reading is older than ``max_age``
 (:data:`STATUS_PROBE_MAX_AGE_S` by default), or when the reading is stamped in
 the future (the clock stepped back, so the stamp says nothing about its age).
-A healthy backend is re-read every ``interval`` seconds; a slow one at worst
-every ``interval + 2 × timeout`` (``/health`` and ``/metrics`` each time out),
-which is why the default bound sits above that.
+A healthy backend is re-read every ``interval`` seconds; one whose address
+answers nothing at worst every ``interval + 2 × timeout`` (``/health`` and
+``/metrics`` each time out), which is why the default bound sits above that.
+Each request is also bounded in total (:func:`_bounded_probe`), so a backend
+that drips bytes cannot hold its thread in one probe: the round ends within
+``4 × timeout`` at the outside, the row reads ``unknown`` meanwhile, and the
+thread probes again.
 
 A probe that fails never ends its thread
 ----------------------------------------
@@ -99,11 +103,24 @@ def unknown_reading(probed_at: float | None = None) -> dict:
     return {**_no_metrics(HEALTH_UNKNOWN), PROBED_AT: probed_at}
 
 
+def _bounded_probe(base_url: str, *, timeout: float) -> dict:
+    """The default probe: each request bounded in total, not only between bytes.
+
+    A backend that answers slowly but steadily never trips a socket timeout;
+    without a bound on the whole request its thread could sit in one probe
+    past ``max_age`` and publish nothing. Each of the two requests is given
+    *timeout* seconds in all (plus at most one more *timeout* for a read
+    already waiting), so the thread always comes back to try again.
+    """
+    return _metrics.probe_backend(base_url, timeout=timeout, total_timeout=timeout)
+
+
 class StatusProbeCache:
     """Last ``{health, metrics}`` of every hosted backend, refreshed in the background.
 
     *targets* maps backend name to base URL. *probe* defaults to
-    :func:`lobes._metrics.probe_backend`; *clock* (epoch seconds) stamps each
+    :func:`_bounded_probe` (:func:`lobes._metrics.probe_backend` with each
+    request bounded in total); *clock* (epoch seconds) stamps each
     reading and is injectable for tests, as is ``start=False`` (no thread, call
     :meth:`refresh_one` by hand). Construction opens no socket.
     """
@@ -120,7 +137,7 @@ class StatusProbeCache:
         start: bool = True,
     ) -> None:
         self._targets: dict[str, str] = dict(targets)
-        self._probe: StatusProbe = probe or _metrics.probe_backend
+        self._probe: StatusProbe = probe or _bounded_probe
         self._timeout = timeout
         self._interval = interval
         self._max_age = max_age
@@ -149,8 +166,13 @@ class StatusProbeCache:
         except (OSError, http.client.HTTPException, ValueError):
             return _no_metrics(HEALTH_UNREACHABLE)
 
-    def refresh_one(self, name: str) -> None:
+    def refresh_one(self, name: str, *, generation: threading.Event | None = None) -> None:
         """Probe backend *name* once, now, and store the result with its time.
+
+        *generation* is the stop event of the thread that asked (``None`` for
+        a call by hand): a round whose generation was stopped while its probe
+        was in flight stores nothing, so it cannot overwrite a newer reading
+        published by the threads of a later :meth:`start`.
 
         The whole round — probe, stamp and store — is guarded. An unexpected
         exception from the probe records ``error`` (health could not be
@@ -168,12 +190,19 @@ class StatusProbeCache:
                 result = _no_metrics(HEALTH_ERROR)
             finished = float(self._clock())
             with self._lock:
-                self._value[name] = (result, finished)
+                if generation is None or not generation.is_set():
+                    self._value[name] = (result, finished)
         except Exception:  # nosec B110 — an unstampable round records nothing
             return
 
-    def readings(self, now: float) -> dict[str, dict]:
+    def readings(self, now: float | Callable[[], float]) -> dict[str, dict]:
         """Every target's last reading as of *now*. Never probes, never blocks on one.
+
+        *now* is epoch seconds, or a clock to read. Pass the clock: it is
+        read AFTER the stored readings are copied, so a probe that publishes
+        while this runs is never newer than *now* (a time read before the
+        copy could be, and that fresh reading would be taken for a clock
+        that stepped back and reported ``unknown``).
 
         Each value is ``{health, metrics, probed_at}``; ``probed_at`` is the
         epoch seconds the probe finished, or ``None`` when it never ran. A
@@ -183,6 +212,8 @@ class StatusProbeCache:
         """
         with self._lock:
             value = dict(self._value)
+        if callable(now):
+            now = float(now())
         out: dict[str, dict] = {}
         for name in self._targets:
             stored = value.get(name)
@@ -198,9 +229,9 @@ class StatusProbeCache:
         return out
 
     def _loop(self, name: str, stop: threading.Event) -> None:
-        self.refresh_one(name)
+        self.refresh_one(name, generation=stop)
         while not stop.wait(self._interval):
-            self.refresh_one(name)
+            self.refresh_one(name, generation=stop)
 
     def start(self) -> None:
         """Start one daemon thread per backend (a no-op while running, not stopped)."""
