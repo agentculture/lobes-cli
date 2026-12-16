@@ -1,0 +1,92 @@
+# NVFP4_SFP8_DFLASH2_FG — Qwen4-35B-A3B on the RadixArk NVFP4 checkpoint
+# (ModelOpt MIXED_PRECISION PTQ from BF16: routed experts NVFP4 W4A4 with
+# calibrated input scales, PLE table FP8, everything else BF16) with the
+# RadixArk DFlash2 drafter (K=7), full decode CUDA graphs and the PLE n-gram
+# table in GPU memory; up to 4 concurrent sequences, 256K context each.
+# Everything but the checkpoint is FP8_SFP8_DFLASH2_FG.
+# Served on the qwen4_moe alias of the qwen4_exp model code (vLLM #71659,
+# thor-qwen4moe-alias; docker/vllm-thor/PATCHES-qwen4-moe.md).
+#
+# Model: Qwen4MoeForConditionalGeneration, 40 layers = 30 Gated-DeltaNet + 10
+# QSA (head_dim 256, GQA 16:2, indexer budget 2048), MoE 256 experts top-8
+# (moe_intermediate 512) + a 512-wide shared expert, 4-stream
+# hyperconnections, one PLE n-gram table at layer 2. Routed experts are
+# NVFP4 W4A4 and run on the FlashInfer CuTe DSL MoE (FLASHINFER_CUTEDSL, the
+# sm_110 gate patches thor-sm110-cutedsl-moe-gate + fi-cutedsl-moe-sm110, as
+# on Flash-Next NVFP4); the BF16 side layers, hyperconnection GEMMs and
+# drafter head are quantized online to 8-bit by the .env switches.
+#
+# Drafter: DFlash2, a 5-layer causal block drafter (395M params BF16) that
+# reads the target's attention inputs at layers 20/24/28/32/36
+# (thor-qwen4-dflash2-taps) and borrows its embeddings and lm_head; 1 + 7
+# tokens verified per step (thor-qwen4-dflash2-qsa-ring: the QSA raw-key ring
+# is 16 rows at K=7). The .env turns on adaptive verify (dead verify rows skip
+# the routed experts) and the decode-size hyperconnection GEMMs
+# (QWEN4EXP_SKINNY_GEMM). docker/vllm-thor/qwen4-dflash2/NOTES.md has the
+# bring-up and the A/B history. The drafter's model card evaluates it on this
+# NVFP4 target.
+#
+#   MJOLNIR_HF_CACHE=~/thor-hf-cache/hub mjolnir serve up \
+#     --model Qwen/Qwen4-35B-A3B --config NVFP4_SFP8_DFLASH2_FG
+model: RadixArk/Qwen4-35B-A3B-NVFP4
+revision: 7d83fac3c8f038eebf69d6373e332853fb5001a7
+# The checkpoint's own tokenizer is tiktoken remote code whose chat encoding
+# needs vLLM #71659's native renderer (not in this base); its HF-compatible
+# copy (tokenizer-compat/: fast tokenizer + Jinja template, the same BPE as
+# Qwen3.8 but <think>/<tool_call> are special tokens) is served instead,
+# from the pinned snapshot in the HF cache (vLLM's --download-dir).
+tokenizer: /data/models/huggingface/models--RadixArk--Qwen4-35B-A3B-NVFP4/snapshots/7d83fac3c8f038eebf69d6373e332853fb5001a7/tokenizer-compat
+served-model-name: Qwen/Qwen4-35B-A3B
+language-model-only: true
+
+# PLE n-gram table in GPU memory (~19 GiB inside the memory share): the
+# lookup then stays inside the captured graphs (no host read, no disk slot
+# pool), which FULL decode graphs need.
+engram-config:
+  cpu_offload: false
+
+dtype: bfloat16
+performance-mode: throughput
+optimization-level: 3
+# Decode and verify replay FULL graphs; prefill stays piecewise, with QSA and
+# the PLE short conv as eager breaks of the breakable CUDA graph
+# (VLLM_USE_BREAKABLE_CUDAGRAPH=1 in the .env). The DFlash2 draft replays its
+# own FULL graph (VLLM_THOR_DRAFT_CG_MIN_BATCH=1).
+compilation-config:
+  cudagraph_mode: FULL_AND_PIECEWISE
+  cudagraph_num_of_warmups: 5
+
+# ── Memory: share 0.80 of 122.8 GiB ─────────────────────────────────────────
+# Estimate until measured: model ~40 GiB (NVFP4 experts ~17 GB instead of
+# ~32 GB FP8, 8-bit side layers, drafter, the GPU-resident PLE table); the
+# rest of the share goes to KV (only the 10 QSA layers keep a per-token
+# cache), well over 4 full 256K contexts.
+max-num-seqs: 4
+max-model-len: 262144
+max-num-batched-tokens: 8192
+gpu-memory-utilization: 0.80
+
+# QSA takes BF16 or fp8 KV on sm_110 (its nvfp4 KV refuses major 11).
+kv-cache-dtype: fp8_e4m3
+mamba-cache-dtype: bfloat16
+mamba-ssm-cache-dtype: bfloat16
+
+async-scheduling: true
+enable-flashinfer-autotune: false   # the CUTLASS MXFP8 / FP8 tactic choice stays deterministic
+
+enable-auto-tool-choice: true
+tool-call-parser: qwen4
+reasoning-parser: qwen4
+
+# ── Speculative decoding: DFlash2, K=7 (block of 8) ─────────────────────────
+# The draft KV stays BF16 (a quantized draft KV fails graph capture) and the
+# draft attention runs on FlashInfer (sliding window); standard rejection
+# sampling.
+speculative-config:
+  method: dflash
+  model: RadixArk/Qwen4-35B-A3B-Dflash2
+  revision: cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7
+  num_speculative_tokens: 7
+  draft_sample_method: probabilistic
+  kv_cache_dtype: bfloat16
+  attention_backend: FLASHINFER

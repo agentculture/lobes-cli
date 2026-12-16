@@ -1,0 +1,65 @@
+# Thor-local overlay, 2026-10-27: decider:general + gemma2-embed moved here from
+# the Orin so the Orin's GPU is free for the mjolnir runbook with zero downtime.
+# decider-general is copied from the Orin's orin-decider shape render (same
+# checkpoint + revision, so the mesh pools it with the Orin's instead of a 409).
+# Chain after docker-compose.embed.yml:
+#   -f docker-compose.yml -f docker-compose.shape.yml -f docker-compose.override.yml
+#   -f docker-compose.stt-he.yml -f docker-compose.embed.yml -f docker-compose.decider.yml
+services:
+  decider-general:
+    build:
+      context: .
+      dockerfile: Dockerfile.decider-vllm
+      args:
+        MODEL_GEAR_VERSION: "0.89.0"
+        DECIDER_VLLM_BASE_IMAGE: vllm/vllm-openai@sha256:3fb023cc987cc7c2bca7ca14c1e0aff5ae06bd9431bf07773731ce7e8a682460
+    image: lobes-decider-general
+    container_name: model-gear-decider-general
+    profiles: ["decider"]
+    restart: unless-stopped
+    mem_limit: "32g"
+    runtime: nvidia
+    ipc: host
+    environment:
+      - "DECIDER_BACKEND=clef-vllm"
+      - "DECIDER_MODEL=culture-dev/clef-27b-GPTQ-W4A16-g64"
+      - "DECIDER_REVISION=4daaa224c6dc553b13120bb10414a7e7de7a5a95"
+      - "DECIDER_GPU_MEM_UTIL=0.40"
+      - "DECIDER_MAX_MODEL_LEN=16384"
+      - "DECIDER_KV_CACHE_MEMORY_BYTES=4294967296"
+      - "DECIDER_PORT=8000"
+      - "HF_HOME=/root/.cache/huggingface"
+      - "HF_HUB_DISABLE_XET=1"
+      - "NVIDIA_VISIBLE_DEVICES=all"
+      - "NVIDIA_DISABLE_REQUIRE=1"
+      - VLLM_CACHE_ROOT=/cache/vllm
+      - FLASHINFER_WORKSPACE_BASE=/cache/flashinfer
+    volumes:
+      - ${HF_CACHE:-${HOME:-/root}/.cache/huggingface}:/root/.cache/huggingface
+      - ./compile-cache/decider-general:/cache/vllm
+      - ./compile-cache/decider-general-flashinfer:/cache/flashinfer
+    expose:
+      - "8000"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 900s
+
+  embed-gemma2-embed:
+    build:
+      args:
+        MODEL_GEAR_VERSION: "0.89.0"
+        LOBES_DEV_INDEX_URL: ""
+        ST_BASE_IMAGE: vllm/vllm-openai@sha256:3fb023cc987cc7c2bca7ca14c1e0aff5ae06bd9431bf07773731ce7e8a682460
+    image: lobes-embed-gemma2-embed
+    # gated repo and no HF token on this box: the cache was copied from the Orin
+    environment:
+      - HF_HUB_OFFLINE=1
+
+  gateway:
+    environment:
+      - DECIDER_DOMAINS=${DECIDER_DOMAINS:-}
+      - DECIDER_DOMAIN_MODELS=${DECIDER_DOMAIN_MODELS:-}
+      - DECIDER_DOMAIN_CONTEXTS=${DECIDER_DOMAIN_CONTEXTS:-}

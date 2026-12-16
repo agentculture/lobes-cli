@@ -1,0 +1,37 @@
+# NVFP4_SFP8_DFLASH2_FG: FP8_SFP8_DFLASH2_FG on the RadixArk NVFP4 checkpoint; Qwen4-35B-A3B + the RadixArk DFlash2 drafter, FULL
+# decode graphs, the PLE table in GPU memory (config.yaml).
+# Prefill keeps piecewise graphs, which need breakable CUDA graphs (no compiled
+# submodule); vLLM auto-enables them for this model unless the variable is
+# set, and the CLI's container default sets 0.
+VLLM_USE_BREAKABLE_CUDAGRAPH=1
+# The drafter and the target are read from the HF cache (pinned revisions);
+# no hub access at startup.
+HF_HUB_OFFLINE=1
+# drafter: admit `method: dflash` on qwen4_exp and capture its taps
+# (thor-qwen4-dflash2-taps; without it the engine refuses the method)
+QWEN4EXP_DFLASH2=1
+# The DFlash2 draft in its FULL cudagraph at one request too (the gate's default
+# min_batch=2 sends N=1 eager). Its FlashInfer metadata is rebuilt before every
+# replay: a block draft (1 + K queries) never takes the in-place single-token
+# plan update (thor-fused-draft-decode-fi-native-update).
+VLLM_THOR_DRAFT_CG_MIN_BATCH=1
+# DFlash2 candidate pass: an fp8 shortlist (top 32) re-scored exactly on the bf16
+# head (mjolnir.dflash2_head): same top-16 as the stock pass; target head untouched.
+MJOLNIR_DFLASH2_CANDIDATE_HEAD=fp8
+# Host path: no target-step metadata for the drafter's layers.
+MJOLNIR_SKIP_TARGET_DRAFT_METADATA=1
+# Adaptive verify width: verify rows past the drafter's confident prefix become
+# padding, and the routed experts skip padding rows.
+MJOLNIR_ADAPTIVE_VERIFY=1
+VLLM_MOE_SKIP_PADDING=1
+# target: screened head, FP8 side layers with the QSA indexer BF16 (C1), FP8
+# hyperconnections (C2, down fp8_per_block / up mxfp8 on the pinned tactic)
+QWEN4EXP_LM_HEAD_SCREENED=1
+QWEN4EXP_SIDE_FP8=1
+QWEN4EXP_SIDE_FP8_SKIP=self_attn.indexer.index_qk_proj
+QWEN4EXP_HC_FP8=1
+MJOLNIR_MXFP8_TACTIC=256:8
+# Decode-size hyperconnection GEMMs (mjolnir.qwen4exp.skinny_gemm): HC down on a
+# split-K Triton kernel with the input quant fused, HC up (M <= 8) on the
+# CuTe-DSL low-latency MXFP8 kernel; prefill and larger M keep CUTLASS.
+QWEN4EXP_SKINNY_GEMM=hc_down,hc_up
