@@ -4,6 +4,24 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.101.0] - 2026-12-16
+
+### Added
+
+- `deployments/jetson-agx-thor__qwen4-worker/`: the live Thor, captured
+  2026-12-16, serving `worker` on Qwen4-35B-A3B (RadixArk NVFP4 + DFlash2 K=7)
+  from mjolnir PR #92. It holds the run script, the verbatim mjolnir recipe and
+  the lock.
+- `docs/evidence/2026-12-14-accept-qwen4-worker-thor.txt`: the acceptance
+  window (boot, smoke, wired as worker, reached from core) and the
+  `docs/specs/2026-12-14-qwen4-35b-moe-recipe-on-thor.md` spec it ran from.
+
+### Changed
+
+- CLAUDE.md: `worker` today is Qwen4 on the Thor. The text-only lane against
+  the multimodal advert, the `restart=no` policy and the never-restart-in-place
+  rule are called out. Throughput is still upstream's claim.
+
 ## [0.100.0] - 2026-12-08
 
 ### Added
