@@ -18,7 +18,14 @@ dec8b-capture  stdlib capture proxy (python3 in lobes-gateway:latest sha256:2850
                That file holds full request bodies; see "open".
 model-gear-decider-general (Clef W4A16)  STOPPED 19:16:49Z, container and image intact.
 Both new containers have restart=unless-stopped (set 19:2xZ), so a reboot keeps Decision-8B serving.
-ROLLBACK: docker stop dec8b-capture dec8b && docker start model-gear-decider-general (~5 min to healthy).
+
+CAPTURE ENDED, 20:16Z (operator-approved): the watch ran to 19:47Z and caught ZERO organic requests (all
+109 captured lines were this operator's test calls). dec8b-capture was stopped and removed. dec8b was
+re-attached to lobes_default with the alias decider-general itself (disconnect + connect --alias, no
+model reload, ~6 s gap). Gateway -> decider-general /health 200; a gateway request answered HTTP 200 as
+"model":"nemotron-decision-8b". capture.jsonl and the Orin copies of the irc-lens sets were deleted. No
+request text is kept anywhere. dec8b keeps restart=unless-stopped.
+ROLLBACK (current): docker stop dec8b && docker start model-gear-decider-general (~5 min to healthy).
 
 == window ==
 19:16:36  pre-flight: no foreign docker events in 30 min. The 109 systemone calls in the last 30 min were all
@@ -93,9 +100,8 @@ abusive text).
 - GET /capabilities on the Orin still names decider:general's model as
   culture-dev/clef-27b-GPTQ-W4A16-g64@4daaa224... (gateway env DECIDER_DOMAIN_MODELS); replies say
   nemotron-decision-8b.
-- If anything starts model-gear-decider-general again (lobes up decider, a compose up), Clef and the proxy
+- If anything starts model-gear-decider-general again (lobes up decider, a compose up), Clef and dec8b
   would BOTH answer as decider-general (requests alternate between models). Clef (~27 GiB) beside dec8b
   (~22 GiB peak) plus the embed lanes may also exhaust the 61 GiB box.
-- capture.jsonl holds full request bodies (irc-lens guest lines, culture-rules workflow states).
-  culture-rules' decider docs tell callers the state is never logged. Capture must be bounded and then
-  removed.
+- (closed 20:16Z) capture.jsonl held full request bodies; culture-rules' decider docs tell callers the
+  state is never logged. Capture ended and the file was deleted; see "what runs".
