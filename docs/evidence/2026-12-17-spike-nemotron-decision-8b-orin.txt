@@ -1,0 +1,91 @@
+SPIKE — nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16 on the Jetson AGX Orin 64GB (Clef down)
+date: 2026-12-17 (UTC times below) · operator: lobes (Claude), at the operator's request
+status: MEASURED once, zero-shot (no LoRA). This is a spike. Nothing was adopted, and the deployment
+        (~/.lobes) was not edited. Decision-8B ran in a standalone container beside the live lanes.
+
+== box ==
+Jetson AGX Orin 64GB (sm_87, aarch64, 61.35 GiB unified), Jetson Linux R39.2, driver 595.78.
+Co-resident and untouched: gateway, vllm-embed, vllm-rerank, embed-gemma2-embed.
+
+== image / weights ==
+image  vllm/vllm-openai@sha256:8e173ec0c0918def2fd7d651d5ab4cf5c19ed1c3c560acf3b9e23205963a6fb0
+       (the arm64 child of tag nemotron-3.5-decision-8b; 40.4 GB; inside: vllm 0.35.0rc1.dev724+g910d7541d,
+       torch 2.14.0+cu132, CUDA 13.2)
+model  nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16 @ cb83b363e8cbef0b2345a5f656eee0c5fc820146
+       (OpenMDW-1.1; 16 GB on disk; served by vLLM's native NemotronForDecision, no trust_remote_code)
+
+== window ==
+18:46:59  docker stop model-gear-decider-general (Clef W4A16), stopped 18:47:11
+          MemAvailable 7.1 GiB -> 28.2 GiB
+18:47:18  boot 1 REFUSED: "Free memory on device cuda:0 (25.32/61.35 GiB) on startup is less than desired
+          GPU memory utilization (0.92, 56.44 GiB)". This build checks gpu_memory_utilization even with
+          --kv-cache-memory-bytes set.
+18:48:39  boot 2 with:
+            docker run -d --name dec8b --runtime nvidia --gpus all --ipc host --shm-size 1g -m 32g -p 18108:8000
+              -e HF_HUB_OFFLINE=1 <hf cache + compile cache mounts> <image> nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16
+              --revision cb83b363... --served-model-name nemotron-decision-8b --dtype bfloat16
+              --max-model-len 16385 --max-num-batched-tokens 16385 --gpu-memory-utilization 0.38
+          weights 15.94 GiB loaded in 12.05 s; attention FLASH_ATTN x34 layers (EncoderOnly via
+          NemotronPackedReadBackend); torch.compile 21.83 s; init engine 99.42 s; healthy 18:51:16.
+          It works on sm_87. The FlashInfer sampler fell back because top-k masking needs >16 SMs and the
+          Orin has 16; this does not matter for single-pass reads.
+18:51     smoke (the model card's ticket request): team=operations 0.9991, urgent noul 0.986, severity 1.997.
+18:51:36  probe run start, 19:03:54 end (localhost:18108, scripts/clef_eval/run_probe.py, one request at a time)
+19:04:08  dec8b stopped; 19:04:14 docker start model-gear-decider-general; healthy 19:08:55, restarts 0.
+          Gateway check: POST /v1/systemone (boolq:416) HTTP 200, noul 0.0111 (bf16 reference 0.0112).
+          dec8b container removed. The image and weights stay on disk.
+Decider downtime: 18:47:11 -> 19:08:55 (~22 min). Gateway /v1/systemone traffic in the prior 72 h was
+  224 requests on 12-15 19-20Z and 5 on 12-16 09Z. There were none during the window.
+Coordination: before every change, docker events and decider logs were checked for other actors
+  (OpenCode may also be working on the box). None were seen.
+
+== probe ==
+set: culture-dev/clef-probe-set as materialised on the Orin (~/odm/probe.jsonl; 320 records / 418 questions;
+     the same file as docs/evidence/2026-10-14-ab-clef-vllm-vs-sidecar-orin.txt). The only change is
+     record.model rewritten to the served name.
+scorer: scripts/clef_eval/compare.py --reference bf16-spark.jsonl (bf16 Clef on the Spark)
+NOTE: "agreement"/KL here compare two DIFFERENT models (Decision-8B vs Clef). They measure how much
+      the two models agree, not quantization fidelity, so the 0.97 "promotable" line does not apply.
+      Accuracy against gold is the comparable number.
+
+run                                questions failed top-1 acc  Brier   ECE    agree-vs-Clef  median/p90 ms
+Clef bf16 / Spark (reference)          418      0    0.9354   0.0962  0.0243      --        444 / 3014
+Clef W4A16 / Orin (10-14, gateway)     418      0    0.9354   0.0959  0.0230    0.9904      506 / 3788
+Decision-8B BF16 / Orin (localhost)    418      0    0.9043   0.1583  0.0646    0.9187      212 / 4349
+(The 10-17 -ubuntu2404 Clef re-measure, 0.9378 / 516 ms, is in docs/evidence/2026-10-17-accept-vllm-031-orin.txt.)
+(Brier and ECE are computed per question against gold over the full option distribution, top-1 confidence in 10 bins.)
+
+by source (accuracy, Clef W4A16 -> Decision-8B):
+  arc_challenge 40q   1.000 -> 0.975
+  banking77     40q   0.975 -> 0.975
+  boolq         50q   0.900 -> 0.880
+  commonsense_qa 40q  0.850 -> 0.900   (Decision-8B ahead)
+  go_emotions   30q   0.867 -> 0.667   (largest loss)
+  incident     148q   0.966 -> 0.966
+  routing       20q   1.000 -> 1.000
+  snli          50q   0.880 -> 0.740   (second-largest loss)
+
+latency by size (bucketed by Clef's input-token count; medians, ms, Clef W4A16 -> Decision-8B):
+  <=512 tok, 1 question (270 records)   504 -> 209   (2.4x faster)
+  <=1024, 3+ questions (9)             1867 -> 1738
+  <=2048, 3+ questions (12)            3753 -> 4201
+  <=8192, 3+ questions (12)            9032 -> 11251
+  >8192,  3+ questions (15)           22297 -> 30871
+  sum of all record latencies           657 s -> 735 s
+  Why: Decision-8B's default layout (state_sees_own_question) re-reads the state once per question,
+  so long multi-question records cost N reads. Throughput mode (state_sees_no_questions, one shared
+  read) was NOT measured here. The card warns it can lower accuracy.
+
+memory: container peak 22.19 GiB (cgroup memory.current); host MemAvailable minimum 11,936 MiB during the run
+  (Clef's 10-17 W4A16 lane: container limit 32 GiB, ~27.3 GiB resident).
+
+== reading ==
+- Decision-8B serves on the Orin from NVIDIA's own vLLM image, needing only gpu_memory_utilization 0.38.
+- Zero-shot, it trails Clef by 3.1 points of top-1 accuracy on Clef's own probe set. Clef was the model
+  this set was chosen for. Decision-8B is also less well calibrated (Brier 0.158 vs 0.096). The loss is
+  concentrated in go_emotions and snli; on the operational sets (incident, routing, banking77) it ties Clef.
+- It is 2.4x faster on short single-question decisions (the robot/routing case) and uses ~5 GiB less
+  memory. It is slower on long multi-question states in the default layout.
+- NOT measured: throughput mode; concurrency; any LoRA (vLLM main threads lora_request through
+  /v1/systemone, untested on this model); the Q8_0 GGUF / llama.cpp path; repeat-run determinism.
+Artifacts (scratch, not committed): dec8b-orin.jsonl, mem.log, run.log on the Orin under ~/dec8b/.

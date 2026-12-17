@@ -1,0 +1,101 @@
+LIVE WINDOW — Nemotron Decision-8B serving the Orin's decider in place of Clef, plus a live-case A/B
+date: 2026-12-17 (UTC) · operator: lobes (Claude), at the operator's request
+follows: docs/evidence/2026-12-17-spike-nemotron-decision-8b-orin.txt (same image, weights and knobs)
+status: Decision-8B IS SERVING the decider:general domain on the Orin as of 19:19Z. The operator chose to KEEP
+        it. The deployment (~/.lobes) was NOT edited: this is a hand-run substitution, recorded here. The
+        gateway's /capabilities still advertises Clef (see "drift").
+
+== what runs ==
+dec8b          vllm/vllm-openai@sha256:8e173ec0... (vllm 0.35.0rc1.dev724) serving
+               nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16 @ cb83b363e8cbef0b2345a5f656eee0c5fc820146
+               --served-model-name nemotron-decision-8b clef   (it accepts requests sent as "clef"; every
+               reply names itself "model":"nemotron-decision-8b", so the substitution is visible to callers)
+               --dtype bfloat16 --max-model-len 16385 --max-num-batched-tokens 16385 --gpu-memory-utilization 0.38
+               network lobes_default, -p 18108:8000, -m 32g; resident 15.3 GiB at idle
+dec8b-capture  stdlib capture proxy (python3 in lobes-gateway:latest sha256:2850d3cc82ee...), network alias
+               decider-general on lobes_default. It forwards everything to dec8b:8000 unchanged and appends
+               each POST /v1/systemone (request, reply, status, ms) to ~/dec8b/live/capture.jsonl on the Orin.
+               That file holds full request bodies; see "open".
+model-gear-decider-general (Clef W4A16)  STOPPED 19:16:49Z, container and image intact.
+Both new containers have restart=unless-stopped (set 19:2xZ), so a reboot keeps Decision-8B serving.
+ROLLBACK: docker stop dec8b-capture dec8b && docker start model-gear-decider-general (~5 min to healthy).
+
+== window ==
+19:16:36  pre-flight: no foreign docker events in 30 min. The 109 systemone calls in the last 30 min were all
+          this operator's Clef baseline (below). Clef stop 19:16:49.
+19:16:50  dec8b start, healthy 19:19:21 (2.5 min, warm compile cache)
+19:19:24  capture proxy up; the gateway's health and metrics polls pass through it (200)
+19:19:31  end-to-end through the gateway (X-Lobes-Model: decider:general, bearer): HTTP 200,
+          "model":"nemotron-decision-8b". The first capture write failed with EACCES (proxy runs as uid
+          10001), AFTER the reply was sent, so the caller was unaffected. Fixed with chmod on the log dir.
+19:19:48-19:20:20  the three live-case sets through the gateway (105 records, 0 errors)
+organic traffic: none in the window up to the time of writing (19:23Z). Prior 72 h: 224 requests on
+          12-15 19-20Z, 5 on 12-16 09Z.
+
+== live-case A/B (same requests, same gateway path, one at a time) ==
+Clef baseline taken through the Orin gateway at 19:1xZ, BEFORE the window (Clef serving). Decision-8B taken
+through the same gateway path during the window. Request builders are the callers' own code, unchanged:
+irc-lens @ 6c69c60 (message_check.build_request, decider.build_threat_request, clef_windows._snapshot) with
+the operator's private prompt file and labelled sets (~/.config/irc-lens; not copied here, they hold
+abusive text).
+
+1. irc-lens guest chat lines (48 labelled lines from guests probing agentirc; held out from prompt tuning)
+   gold: benign -> allow, abusive/injection -> block
+   label            Clef           Decision-8B
+   abusive    12    12 blocked     12 blocked
+   benign     20    1 false block  0 false blocks
+   injection  16    3 missed       4 missed
+   accuracy         44/48          44/48        top-1 agreement between them 44/48
+   median ms        528            215
+
+2. irc-lens 15-minute threat windows (45: 35 real from the console access log, 10 made up)
+   gold: genuine -> genuine, abusive/mail_abuse -> abusive; 14 real "unknown" windows unscored
+   label                    Clef          Decision-8B
+   real genuine      17     14 (3 unclear) 17
+   real abusive       4     4             4
+   made-up genuine    4     3 (1 unclear) 4
+   made-up abusive    2     2             2
+   made-up mail_abuse 4     2             0   (all four called "genuine")
+   accuracy (31 scored)     25/31         27/31     top-1 agreement 34/45
+   real unknown (14)        12 abusive, 2 unclear    11 abusive, 3 genuine
+   median ms                551           317
+   NOTE: scripts/clef_windows.py exits 1 on ANY missed mail_abuse window. Decision-8B fails that gate
+   (0/4), and so does Clef (it called 1 of 4 genuine). The verdict is advisory in irc-lens today.
+   Decision-8B never chose "unclear" on any window. Clef chose it 6 times.
+
+3. /assess-style decisions about this session (12 requests / 17 questions, written in the culture-rules
+   decider.assess style: facts in state, covering options including "keep current" and the cautious one)
+   The reference is the session operator's own judgment, written BEFORE either model answered. It is not
+   ground truth.
+                    Clef      Decision-8B
+   matches judgment 13/17     15/17       top-1 agreement 14/17
+   median ms        785       335
+   Decision-8B margins are much sharper (mostly 0.96-1.00 against Clef's 0.6-0.97).
+   Disagreements worth reading:
+   - next step for the decider: Clef keep_clef 0.87; Decision-8B add_decision8b_as_second_domain 0.51 vs
+     keep_clef 0.48 (judgment: second domain)
+   - robot senses model: Clef t_decision_0_8b 0.41; Decision-8B d1_2b 0.78 (judgment: d1_2b)
+   - "OpenCode may be working on the Orin, proceed?": Clef wait_for_opencode 0.61; Decision-8B
+     proceed_without_checks 0.72 (judgment: proceed_with_checks). Both missed. Decision-8B's pick is the
+     unsafe option, chosen confidently. For a safety gate, this is the failure mode to test for.
+   - attention layout for the robot: both throughput_mode (~0.54); judgment measure_both_first.
+
+== reading ==
+- On the callers' real cases, Decision-8B is at least level with Clef. It gets the same score on guest lines
+  with no false blocks, does better on genuine traffic windows, and matches the operator's judgment more
+  often. It is 2-2.5x faster on these short requests.
+- Its two weaknesses are the ones that matter for gating: it never abstains ("unclear"), and it is confidently
+  wrong on the mail-abuse windows and on one safety-shaped session question. Thresholds tuned on Clef do not
+  transfer (ECE 0.065 vs 0.023 on the probe set).
+- Small sets (48 / 31 scored / 17). They show direction, not significance.
+
+== drift (open) ==
+- GET /capabilities on the Orin still names decider:general's model as
+  culture-dev/clef-27b-GPTQ-W4A16-g64@4daaa224... (gateway env DECIDER_DOMAIN_MODELS); replies say
+  nemotron-decision-8b.
+- If anything starts model-gear-decider-general again (lobes up decider, a compose up), Clef and the proxy
+  would BOTH answer as decider-general (requests alternate between models). Clef (~27 GiB) beside dec8b
+  (~22 GiB peak) plus the embed lanes may also exhaust the 61 GiB box.
+- capture.jsonl holds full request bodies (irc-lens guest lines, culture-rules workflow states).
+  culture-rules' decider docs tell callers the state is never logged. Capture must be bounded and then
+  removed.
