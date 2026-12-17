@@ -288,6 +288,8 @@ def test_builtin_shape_names_lists_every_shipped_shape() -> None:
         "orin-embed",
         # orin-embed plus decider:general (orin-decision-models t9).
         "orin-decider",
+        # The same, with decider:general on Nemotron Decision-8B (2026-12-17).
+        "orin-decider-nemotron",
         # The innereye/cortex co-residency "way out" (issue #268, plan
         # innereye-lobes-hosts-comfyui, t1): the DGX Spark hosts the opt-in
         # `innereye` ComfyUI tenant and drops `cortex` to a peer, because

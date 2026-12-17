@@ -38,7 +38,8 @@ def test_new_fields_default_empty() -> None:
 def test_sentence_transformers_engine_registered() -> None:
     assert ENGINE_SENTENCE_TRANSFORMERS == "sentence-transformers"
     assert ENGINE_SENTENCE_TRANSFORMERS in ENGINES
-    assert ENGINES[-1] == ENGINE_SENTENCE_TRANSFORMERS
+    # Appended fifth; the vllm-decision engine (2026-12-17) came after it.
+    assert ENGINES.index(ENGINE_SENTENCE_TRANSFORMERS) == 4
 
 
 def test_existing_entries_untouched() -> None:

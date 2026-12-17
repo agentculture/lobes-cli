@@ -304,6 +304,16 @@ record in `docs/decider.md`); the
 until its live acceptance, #108). Responsibilities include `final_decision`;
 forbidden `repo_action`, `security_decision`. See `docs/decider.md`.
 
+**What the Orin's `decider:general` serves today (2026-12-17): NVIDIA's
+Nemotron Decision-8B (BF16), not Clef.** The operator kept it after a live A/B.
+It runs from a plain `docker run` (`dec8b`, aliased `decider-general`, with
+`--served-model-name <id> clef`); `~/.lobes` still renders Clef. The shape for
+it is `orin-decider-nemotron`, the first **`vllm-systemone`** backend: vLLM's
+own `/v1/systemone`, no sidecar, from a digest-pinned `image`. It is text only,
+never answers `unclear`, and missed every mail-abuse window (irc-lens#104).
+Rollback: `docker stop dec8b && docker start model-gear-decider-general`. See
+`docs/decider.md` and `docs/evidence/2026-12-17-live-nemotron-decision-8b-orin.txt`.
+
 **Specialist lanes sit beside the roles, not among them (2026-10-07).** The
 0.6B `embedder`/`reranker` roles above are unchanged; a box can additionally
 host specialist embed lanes (`gemma2-embed`, EmbeddingGemma 2, the first),

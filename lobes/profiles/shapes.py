@@ -264,6 +264,13 @@ def _parse_lanes(name: str, data: Mapping[str, Any]) -> tuple[tuple[str, ...], d
 #     max_model_len = "16384"            # optional, clef-vllm (DECIDER_MAX_MODEL_LEN)
 #     kv_cache_memory_bytes = "4294967296"  # optional, clef-vllm (DECIDER_KV_CACHE_MEMORY_BYTES)
 #
+#     [decider_domains.general]          # a NATIVE backend: the engine serves /v1/systemone
+#     backend = "vllm-systemone"         # no lobes sidecar; `vllm serve` from `image`
+#     image = "vllm/vllm-openai@sha256:<digest>"  # REQUIRED for a native backend
+#     served_aliases = "clef"            # optional extra names the engine answers to
+#     (model / revision / mem_limit / gpu_mem_util / max_model_len /
+#      kv_cache_memory_bytes / start_period as above, passed as vllm serve flags)
+#
 #     [decider_domains.triage]           # any further domain: model=decider:triage
 #     backend = "strands"
 #     model = "StrandsAgents/strands-decider-2B-qwen3.5-v1-2610"
@@ -285,7 +292,15 @@ DECIDER_ROLE = "decider"
 DECIDER_DEFAULT_DOMAIN = "general"
 #: Mirrors lobes.decider_sidecar.server.BACKENDS (pinned by a test; not imported,
 #: so this module's only substrate dependency stays lobes.profiles.schema).
-DECIDER_BACKENDS: tuple[str, ...] = ("clef", "strands", "clef-vllm")
+DECIDER_SIDECAR_BACKENDS: tuple[str, ...] = ("clef", "strands", "clef-vllm")
+#: Backends whose ENGINE serves POST /v1/systemone itself, so no lobes sidecar
+#: runs in front of it. ``vllm-systemone``: vLLM's own decision-model endpoint
+#: (NemotronForDecision, vllm#69723), run from a digest-pinned ``image``.
+DECIDER_NATIVE_BACKENDS: tuple[str, ...] = ("vllm-systemone",)
+DECIDER_BACKENDS: tuple[str, ...] = DECIDER_SIDECAR_BACKENDS + DECIDER_NATIVE_BACKENDS
+#: Keys only a native backend takes: the pinned engine image, and the extra
+#: names the engine also answers to (callers that hard-code "model":"clef").
+_DECIDER_NATIVE_ONLY_KEYS: tuple[str, ...] = ("image", "served_aliases")
 DECIDER_DOMAIN_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
 _DECIDER_REQUIRED_KEYS: tuple[str, ...] = ("backend", "model", "mem_limit")
 _DECIDER_OPTIONAL_KEYS: tuple[str, ...] = (
@@ -298,7 +313,7 @@ _DECIDER_OPTIONAL_KEYS: tuple[str, ...] = (
     # A fixed KV pool (t11): unpinned, vLLM sizes it from the board's free
     # memory, which on a unified-memory Jetson moves with its neighbours.
     "kv_cache_memory_bytes",
-)
+) + _DECIDER_NATIVE_ONLY_KEYS
 _DECIDER_KEYS: tuple[str, ...] = _DECIDER_REQUIRED_KEYS + _DECIDER_OPTIONAL_KEYS
 # Values land verbatim in a generated compose file (inside double-quoted YAML
 # scalars, where compose also interpolates `$`), so each is held to a plain
@@ -315,6 +330,9 @@ _DECIDER_VALUE_RE: dict[str, re.Pattern[str]] = {
     "gpu_mem_util": re.compile(r"0?\.\d+", re.ASCII),
     "max_model_len": re.compile(r"[1-9]\d*", re.ASCII),
     "kv_cache_memory_bytes": re.compile(r"[1-9]\d*", re.ASCII),
+    # A registry reference pinned by digest, never a floating tag.
+    "image": re.compile(r"[a-z0-9][a-z0-9._/-]*@sha256:[0-9a-f]{64}", re.ASCII),
+    "served_aliases": re.compile(r"[a-z0-9][a-z0-9._-]*(,[a-z0-9][a-z0-9._-]*)*", re.ASCII),
 }
 _DECIDER_VALUE_HINT: dict[str, str] = {
     "backend": f"choose one of: {', '.join(DECIDER_BACKENDS)}",
@@ -326,6 +344,8 @@ _DECIDER_VALUE_HINT: dict[str, str] = {
     "gpu_mem_util": "a fraction of GPU memory in (0, 1), e.g. '0.40'",
     "max_model_len": "a positive token count, e.g. '16384'",
     "kv_cache_memory_bytes": "a positive byte count, e.g. '4294967296' (4 GiB)",
+    "image": "an image pinned by digest, e.g. 'vllm/vllm-openai@sha256:<64 hex>'",
+    "served_aliases": "comma-separated extra model names, e.g. 'clef'",
 }
 
 
@@ -372,6 +392,18 @@ def _parse_decider_domain(name: str, domain: str, table: Any) -> dict[str, str]:
         raise _shape_error(
             message=f"{where}.backend {table['backend']!r} is not a decider backend",
             remediation=f"choose one of: {', '.join(DECIDER_BACKENDS)}",
+        )
+    native = table["backend"] in DECIDER_NATIVE_BACKENDS
+    if native and "image" not in table:
+        raise _shape_error(
+            message=f"{where}: backend {table['backend']!r} needs a pinned 'image'",
+            remediation='add image = "<repo>@sha256:<digest>" (the engine runs from it)',
+        )
+    stray = [key for key in _DECIDER_NATIVE_ONLY_KEYS if key in table and not native]
+    if stray:
+        raise _shape_error(
+            message=f"{where}: {stray!r} only apply to {', '.join(DECIDER_NATIVE_BACKENDS)}",
+            remediation=f'drop {stray!r}, or use backend = "vllm-systemone"',
         )
     return dict(table)
 

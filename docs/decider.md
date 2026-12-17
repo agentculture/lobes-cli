@@ -21,6 +21,7 @@ caller defined, not an open-ended action.
 | `culture-dev/clef-27b-NVFP4` | NVFP4 (W4A4) | Blackwell (DGX Spark) | MEASURED; mis-calibrated on the Jetson AGX Thor |
 | `Cloudflare/clef` | none (bf16) | DGX Spark, `clef` backend | MEASURED (the interim, and the reference) |
 | `StrandsAgents/strands-decider-2B-qwen3.5-v1-2610` | none (bf16) | any box with ~8 GB | DECLARED/UNVALIDATED (#108) |
+| `nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16` | none (bf16) | Jetson AGX Orin, `vllm-systemone` backend (no sidecar) | MEASURED zero-shot (below); serving `decider:general` on the Orin since 2026-12-17 |
 
 All three Clef builds are made from `Cloudflare/clef@2f3de3dd85f379784083b0814d997ab627200f0c`
 (Apache-2.0, a Qwen3.8-27B post-train with a joint schema head). The two
@@ -160,6 +161,39 @@ The two optional engine knobs, `DECIDER_ATTENTION_BACKEND` and
 `DECIDER_KV_CACHE_MEMORY_BYTES`, are documented in
 `lobes/decider_sidecar/server.py`. A fixed KV size skips vLLM's free-memory
 profile, whose assert failed on the Thor when page cache was reclaimed mid-boot.
+
+### The Nemotron variant: `orin-decider-nemotron`
+
+`lobes init --shape orin-decider-nemotron --profile orin --apply` renders the
+same box with `decider:general` on NVIDIA's
+`nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16` (OpenMDW-1.1, text only, answers
+`choice` / `noul` / `score`). It uses the **`vllm-systemone`** backend: vLLM's own
+`NemotronForDecision` serves `POST /v1/systemone`, so no lobes sidecar runs. The
+domain declares the engine `image` (NVIDIA's image for the model, pinned by its
+multi-arch index digest) and the flags go straight to `vllm serve`:
+
+- `gpu_mem_util 0.38`. The default 0.92 is refused at boot, even with a fixed KV
+  pool, because vLLM checks it against free memory.
+- `max_model_len 16385`, also used as `--max-num-batched-tokens`, because one
+  read must fit in one scheduling step. vLLM reserves one token for the readout,
+  so the gateway advertises a 16,384-token context.
+- `served_aliases = "clef"`. Every current caller (irc-lens, culture-rules
+  `decider.assess`, pocketsync) sends `"model": "clef"`, and vLLM refuses a name
+  it does not serve. Replies still name the real checkpoint, which is the first
+  served name, so the swap stays visible.
+
+Measured on the Orin, 2026-12-17, zero-shot: top-1 0.9043 on the 418-question
+probe set (Clef W4A16 0.9354), Brier 0.158 (0.096), 209 ms median on short
+single-question requests (504 ms), slower on long multi-question states (one
+read per question), container peak 22.19 GiB
+(`docs/evidence/2026-12-17-spike-nemotron-decision-8b-orin.txt`). On the
+callers' own cases it matched or beat Clef. It never answers `unclear`,
+and it missed all four mail-abuse windows, so re-tune thresholds per domain
+(`docs/evidence/2026-12-17-live-nemotron-decision-8b-orin.txt`;
+agentculture/irc-lens#104). It has been serving since 2026-12-17 from a plain
+`docker run`. The render itself is DECLARED/UNVALIDATED until it is booted
+from this shape (#108). `orin-decider` is its rollback, by the same procedure as
+below.
 
 ### Rollback
 
