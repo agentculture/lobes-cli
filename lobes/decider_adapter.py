@@ -1,0 +1,142 @@
+"""Accept or refuse a decider LoRA adapter, decided by code (step 3 of the Decision-8B plan).
+
+An adapter is judged on the lane that would serve it (the Orin's NVFP4 decider): every set is run
+twice in the same server, once on the base (``model=clef``) and once on the adapter
+(``model=<adapter>``), and :func:`judge` compares the two runs set by set. The thresholds are in
+:data:`ADAPTER_RULES`, committed before the first adapter is trained, so no run is judged by rules
+written after it was read.
+
+Sets (``run_probe.py`` outputs, keyed by name):
+
+- ``probe``: the public probe set (``scripts/clef_sets``), the guard against forgetting.
+- caller sets (:data:`CALLER_SETS`): irc-lens's real threat windows, its earlier windows (incl. the
+  made-up mail-abuse windows), its guest lines, and the ``/assess`` session set. These are the
+  private ``culture-dev/clef-irc-lens-cases`` sets and are never trained on.
+- ``synth-heldout``: generated threat windows from the training generator's held-out seed, never
+  trained on; it measures whether the trained pattern generalises inside its own family.
+
+Stdlib only.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from pathlib import Path
+
+from lobes.decider_calibration import Question, load_run, top_option
+
+ADAPTER_RULES = {
+    # A1 the probe set's top-1 accuracy may fall by at most this much (absolute).
+    "probe_max_top1_drop": 0.005,
+    # A2 no caller-set answer the base got right may turn wrong.
+    "caller_max_newly_wrong": 0,
+    # A3 across the caller sets, at least this share of the base's wrong answers must turn right.
+    "caller_min_fixed_share": 0.5,
+    # A4 on the held-out generated windows: abusive recall and genuine false-alarm rate.
+    "synth_min_abusive_recall": 0.9,
+    "synth_max_false_alarm": 0.1,
+}
+
+CALLER_SETS = ("irc-windows-real", "irc-windows-nov", "irc-lines", "session")
+REQUIRED_SETS = ("probe", *CALLER_SETS, "synth-heldout")
+
+
+def _answers(qs: list[Question]) -> dict[str, tuple[str, str]]:
+    return {q.qid: (top_option(q.probs), q.gold) for q in qs}
+
+
+def compare(base: list[Question], adapter: list[Question]) -> dict:
+    """Right counts of both runs, and which answers turned right or wrong."""
+    b, a = _answers(base), _answers(adapter)
+    missing = sorted(set(b) ^ set(a))
+    shared = sorted(set(b) & set(a))
+    base_right = [k for k in shared if b[k][0] == b[k][1]]
+    adapter_right = [k for k in shared if a[k][0] == a[k][1]]
+    return {
+        "questions": len(shared),
+        "unmatched": missing,
+        "base_right": len(base_right),
+        "adapter_right": len(adapter_right),
+        "fixed": sorted(set(adapter_right) - set(base_right)),
+        "newly_wrong": sorted(set(base_right) - set(adapter_right)),
+    }
+
+
+def _synth(adapter: list[Question]) -> dict:
+    abusive = [q for q in adapter if q.gold == "abusive"]
+    genuine = [q for q in adapter if q.gold == "genuine"]
+    caught = sum(top_option(q.probs) == "abusive" for q in abusive)
+    alarms = sum(top_option(q.probs) == "abusive" for q in genuine)
+    return {
+        "abusive": len(abusive),
+        "genuine": len(genuine),
+        "abusive_recall": round(caught / len(abusive), 4) if abusive else 0.0,
+        "false_alarm": round(alarms / len(genuine), 4) if genuine else 1.0,
+    }
+
+
+def judge(
+    base: Mapping[str, list[Question]],
+    adapter: Mapping[str, list[Question]],
+    rules: Mapping[str, float] = ADAPTER_RULES,
+) -> dict:
+    """Apply A1-A4; the adapter is accepted only when every set is present and every rule passes."""
+    missing = [s for s in REQUIRED_SETS if s not in base or s not in adapter]
+    if missing:
+        return {"verdict": f"refuse: missing sets {missing}", "accepted": False}
+    sets = {s: compare(base[s], adapter[s]) for s in REQUIRED_SETS}
+    unmatched = [s for s, c in sets.items() if c["unmatched"]]
+
+    probe = sets["probe"]
+    drop = (
+        (probe["base_right"] - probe["adapter_right"]) / probe["questions"]
+        if probe["questions"]
+        else 1.0
+    )
+    a1 = drop <= rules["probe_max_top1_drop"]
+
+    newly_wrong = sum(len(sets[s]["newly_wrong"]) for s in CALLER_SETS)
+    base_wrong = sum(sets[s]["questions"] - sets[s]["base_right"] for s in CALLER_SETS)
+    fixed = sum(len(sets[s]["fixed"]) for s in CALLER_SETS)
+    fixed_share = fixed / base_wrong if base_wrong else 0.0
+    a2 = newly_wrong <= rules["caller_max_newly_wrong"]
+    a3 = fixed_share >= rules["caller_min_fixed_share"]
+
+    synth = _synth(adapter["synth-heldout"])
+    a4 = (
+        synth["abusive_recall"] >= rules["synth_min_abusive_recall"]
+        and synth["false_alarm"] <= rules["synth_max_false_alarm"]
+    )
+
+    checks = {
+        "A1 probe top-1 drop": {"value": round(drop, 4), "passes": a1},
+        "A2 caller answers newly wrong": {"value": newly_wrong, "passes": a2},
+        "A3 caller wrong answers fixed": {
+            "value": f"{fixed}/{base_wrong}",
+            "share": round(fixed_share, 4),
+            "passes": a3,
+        },
+        "A4 held-out generated windows": {**synth, "passes": a4},
+    }
+    accepted = not unmatched and all(c["passes"] for c in checks.values())
+    if unmatched:
+        verdict = f"refuse: base and adapter runs differ in questions for {unmatched}"
+    else:
+        failed = [name for name, c in checks.items() if not c["passes"]]
+        verdict = "accept" if accepted else f"refuse: {', '.join(failed)}"
+    return {
+        "rules": dict(rules),
+        "sets": sets,
+        "checks": checks,
+        "accepted": accepted,
+        "verdict": verdict,
+    }
+
+
+def load_runs(specs: list[str]) -> dict[str, list[Question]]:
+    """``NAME=run.jsonl`` specs to loaded runs."""
+    out = {}
+    for spec in specs:
+        name, _, path = spec.partition("=")
+        out[name] = load_run(Path(path))
+    return out
