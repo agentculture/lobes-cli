@@ -40,7 +40,9 @@ services:
     container_name: embed-gemma2-embed
     profiles: ["gemma2-embed"]
     restart: unless-stopped
-    # Cap from the measured 4.03 GiB RSS max, with headroom.
+    # 8g, the in-service size: a Jetson charges the lane's GPU allocations to
+    # this cgroup, which read 8.03 GB (peak 8.09 GB, 0 OOM events) on the Orin
+    # on 2026-12-18. The 4.03 GiB RSS / 4.69 GiB first-boot figures were too low.
     mem_limit: ${GEMMA2_EMBED_MEM_LIMIT:-8g}
     runtime: nvidia
     ipc: host
