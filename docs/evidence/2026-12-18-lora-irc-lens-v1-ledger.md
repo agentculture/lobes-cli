@@ -45,6 +45,8 @@ UTC. `~` marks a time rebuilt afterwards from file times; the rest were written 
 | 21:5x | Adapter copied to the workstation and the Orin (`~/dec8b-lora/adapters/irc-v1`); hashes match. |
 | 21:50:10 | Orin: spike lane `dec8b-lora` relaunched with `--max-loras 1 --lora-modules irc-v1=/adapters/irc-v1` beside the live decider (0 live requests in the prior 10 min, 22.5 GB available), memory guard on. Eval sets copied to `~/dec8b-eval` (private, deleted after). |
 | 21:50:53 | GLM healthy again (spark2 `/health` 200); a real chat request answered at 21:50:58. **GLM downtime 21:23:58-21:50:53, about 27 min.** |
+| 21:54:14 | Orin: vLLM loaded `irc-v1` on the NVFP4 build (the renamed keys accepted, no warnings). |
+| 21:54 | Eval started: `scripts/clef_lora/run_eval.sh`, 6 sets x (base `clef`, adapter `irc-v1`) in the same server, sequential. |
 
 ## 1. Why an adapter, and what it must fix
 
