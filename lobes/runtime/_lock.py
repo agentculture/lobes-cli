@@ -184,9 +184,15 @@ def lock_keys() -> frozenset[str]:
         DECIDER_DOMAIN_CONTEXTS_KEY,
         DECIDER_DOMAIN_MODELS_KEY,
         DECIDER_DOMAINS_KEY,
+        DECIDER_SERVED_NAME_KEY,
     )
 
-    keys |= {DECIDER_DOMAINS_KEY, DECIDER_DOMAIN_MODELS_KEY, DECIDER_DOMAIN_CONTEXTS_KEY}
+    keys |= {
+        DECIDER_DOMAINS_KEY,
+        DECIDER_DOMAIN_MODELS_KEY,
+        DECIDER_DOMAIN_CONTEXTS_KEY,
+        DECIDER_SERVED_NAME_KEY,
+    }
     return frozenset(key for key in keys if not is_excluded(key))
 
 

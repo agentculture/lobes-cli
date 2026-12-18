@@ -1,0 +1,79 @@
+ACCEPTANCE — orin-decider-nemotron booted FROM THE RENDER on the Jetson AGX Orin 64GB
+date: 2026-12-18 (UTC) · operator: lobes (Claude), at the operator's request
+follows: docs/evidence/2026-12-17-spike-nemotron-decision-8b-orin.txt (spike, plain docker run)
+         docs/evidence/2026-12-17-live-nemotron-decision-8b-orin.txt (live window, hand-run dec8b)
+status: PASS. decider:general is served by the rendered model-gear-decider-general container
+        (backend vllm-systemone). The hand-run dec8b is STOPPED (kept, not removed).
+
+== what was deployed ==
+lobes-cli 0.102.0 (PyPI; #355 + #356 squash-merged) installed with `uv tool install`.
+Backup first: ~/.lobes.bak-20261218T081026Z-pre-nemotron-shape (every deployment file; logs and
+compile-cache excluded; diff -rq identical at the time).
+`lobes init --shape orin-decider-nemotron --profile orin --apply`, WITHOUT --force: the 13 scaffold
+files (docker-compose.yml, Dockerfiles, mg-logwrap.sh, ...) were left as-is. Changed: .env,
+docker-compose.shape.yml, plus a new unused Dockerfile.vllm-bolt.
+.env diff vs the backup:
+  MODEL_GEAR_VERSION         0.100.0 -> 0.102.0
+  DECIDER_DOMAIN_MODELS      general=culture-dev/clef-27b-GPTQ-W4A16-g64@4daaa224... ->
+                             general=nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16@cb83b363...
+  DECIDER_DOMAIN_CONTEXTS    general=16384 (unchanged: 16385 - 1)
+  LOBES_BOOT_STAGGER_S=20, LOBES_SHAPE=orin-decider-nemotron   (appended)
+  GEMMA2_EMBED_MEM_LIMIT     the render wrote 6g; set BACK to 8g by hand, the value the running
+                             gemma2-embed container has (operator drift, kept; not recreated).
+docker-compose.shape.yml: decider-general now `image: vllm/vllm-openai@sha256:5a518e60...` with the
+rendered `vllm serve` command (--revision cb83b363, --served-model-name <id> clef, --dtype bfloat16,
+--max-model-len 16385, --max-num-batched-tokens 16385, --gpu-memory-utilization 0.38), the mg-logwrap
+entrypoint, 32g, expose 8000, NO ports. The Clef clef-vllm build stanza is gone.
+
+== cutover ==
+08:12:11  pre-flight: no systemone POSTs on dec8b in 10 min
+08:12:15  docker stop dec8b (kept for rollback)
+08:12:29  lobes-compose.sh --apply up -d --no-deps decider-general: Clef's stopped container recreated
+          from the render
+08:13:38  engine init (vLLM 0.35.0rc1.dev724+g910d7541d, dtype bfloat16, max_seq_len 16385)
+08:16:00  init engine took 98.58 s (compilation 21.91 s; fresh compile cache dir for this lane)
+08:16:04  Application startup complete; healthy 08:16:16; restarts 0. Decider outage 08:12:15-08:16:04.
+          Resident 21.77 GiB / 32 GiB.
+08:16:25  `lobes up gateway --build --apply` (old image tagged lobes-gateway:rollback-0.100.0);
+          healthy 08:16:56, lobes 0.102.0 in the container, `getent hosts decider-general` 172.18.0.6.
+          One "mesh: reannounce not delivered (Connection reset by peer)"; the next heartbeat landed
+          (below).
+
+== checks (through the Orin's gateway unless noted) ==
+no bearer, POST /v1/systemone                         -> 401
+bearer, X-Lobes-Model: decider:general, "model":"clef" -> 200 in 1.61 s,
+          "model":"nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16" (the checkpoint id is the first served
+          name now, not the hand-run's "nemotron-decision-8b"), noul p(yes)=0.993 on an injection state
+host ports: PortBindings {}; nothing listening on :18108
+GET /capabilities decider.domains.general: checkpoint ...Decision-8B-BF16@cb83b363, quant none,
+          ready true, fingerprint runtime vllm-decision, max_model_len 16384
+mesh (from the core box's gateway): orin verified, roles [decider, embedder, reranker, gemma2-embed,
+          decider:general]; a decider:general request from core -> 200, X-Lobes-Mesh-Member: orin
+
+FOUND and FIXED live: the ROLE-level /capabilities `decider` entry still named Clef
+(model culture-dev/clef-27b-GPTQ-W4A16-g64, quant compressed-tensors). It comes from
+DECIDER_SERVED_NAME, else the catalog's decider, and no shape rendered that key (on orin-decider the
+default happened to be right). .env backed up, DECIDER_SERVED_NAME=nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16
+appended, gateway recreated (no rebuild): the role entry now reads that model, context 16384, quant
+none, ready true. The shape now renders the key itself (this PR).
+
+== probe set through the mesh (core gateway -> orin), vs the spike's plain docker run ==
+418 questions / 320 records, 0 failed records.
+                       top-1    median ms  p90 ms
+spike (plain run)      0.9043   211.9      4348.6
+this render (via mesh) 0.9019   224.9      4395.9
+top-1 agreement with the spike 0.9952 (416/418), KL mean 7e-05, KL max 0.00779.
+The latency now includes one mesh hop; accuracy is the same model at the same knobs.
+
+== rollback ==
+Restore ~/.lobes.bak-20261218T081026Z-pre-nemotron-shape (.env + docker-compose.shape.yml), then
+lobes-compose.sh --apply up -d --no-deps decider-general (rebuilds Clef's sidecar image) and
+recreate the gateway (`docker tag lobes-gateway:rollback-0.100.0 lobes-gateway` for the old image).
+Quicker, while it exists: stop model-gear-decider-general, `docker start dec8b` (hand-run Decision-8B).
+
+== open ==
+- dec8b (stopped) still exists and still carries the decider-general network alias: never start it
+  while model-gear-decider-general runs. Remove it once rollback to it is no longer wanted.
+- Organic traffic: still none observed on the new lane at the time of writing.
+- Quality gaps from the A/B (no "unclear", mail-abuse 0/4, calibration Brier 0.158) are unchanged:
+  same model. Next step: per-domain calibration.

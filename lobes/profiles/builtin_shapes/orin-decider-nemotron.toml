@@ -24,8 +24,10 @@
 #   able to download the pinned revision) and --shm-size 1g (`ipc: host` makes
 #   it moot).
 # Served live as decider:general since 2026-12-17 from that plain run
-# (docs/evidence/2026-12-17-live-nemotron-decision-8b-orin.txt). Booting it FROM
-# THIS RENDER is still to do, so the render stays DECLARED/UNVALIDATED.
+# (docs/evidence/2026-12-17-live-nemotron-decision-8b-orin.txt), and FROM THIS
+# RENDER since 2026-12-18, MEASURED: init 98.6 s, 21.77 GiB under 32g, probe
+# top-1 0.9019, 99.52% agreement with the plain run
+# (docs/evidence/2026-12-18-accept-orin-decider-nemotron.txt).
 #
 # served_aliases = "clef": every current caller (irc-lens, culture-rules
 # decider.assess, pocketsync) sends "model": "clef", and vLLM rejects a name it
