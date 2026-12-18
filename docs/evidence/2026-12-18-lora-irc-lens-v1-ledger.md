@@ -1,7 +1,7 @@
 # Ledger: decider LoRA adapter `irc-v1` (Nemotron Decision-8B, step 3)
 
 - **Started:** 2026-12-18 (UTC). Operator: lobes (Claude), at the operator's request.
-- **Status:** IN PROGRESS. Each action is appended as soon as it is done. Nothing here is applied to a
+- **Status:** `irc-v1` REFUSED by the pre-registered gate (A2). IN PROGRESS. Each action is appended as soon as it is done. Nothing here is applied to a
   live lane.
 - **Private side:** `culture-dev/clef-irc-lens-cases` (Hugging Face, private). This ledger carries
   counts, versions and hashes only. The operator's prompt, real guest lines and window details never
@@ -49,6 +49,9 @@ UTC. `~` marks a time rebuilt afterwards from file times; the rest were written 
 | 22:00:12 | Eval started: `scripts/clef_lora/run_eval.sh`, 6 sets x (base `clef`, adapter `irc-v1`) in the same server, sequential (an earlier row said 21:54; corrected). |
 | 22:00:28-22:03:17 | Caller sets and held-out windows done, base and adapter (real windows 63, earlier windows 45, lines 48, session 12, held-out 200). Probe set running. |
 | 22:05 | Preview (not the verdict; probe still running): A2 already fails. 8 real windows the base got right turn wrong, all real small scanners (10-21 requests, 3-6 probes) the base called abusive at 0.48-0.82 and the adapter calls genuine at 1.0; plus sess-01 (base 0.51 right, adapter 0.05). Cause: the generator's crawler (1-3 probes, up to 16 requests) and stale-tab genuine families overlap real small scanners. Gains: all 4 made-up mail-abuse windows, 2 guest lines, held-out 119 -> 200/200. |
+| 22:14:03 / 22:29:23 | Probe set done, base and adapter (320 records / 418 questions each). |
+| 22:29:45 | Gate run (`scripts/clef_lora/judge.py`): **REFUSE, A2** (section 9). Spike lane stopped; live decider restarts 0; lowest available memory during the eval 7.0 GB. |
+| 22:30 | Private eval sets and runs deleted from the Orin (`~/dec8b-eval`); kept on the workstation only. |
 
 ## 1. Why an adapter, and what it must fix
 
@@ -164,3 +167,37 @@ the operator's prompt at run time.
 | AutoModel stage `step_00000080/model/adapter_model.safetensors` | `6c5a7ecb6317d9ee` | as trained, keys `encoder.layers` |
 | `irc-v1/adapter_model.safetensors` | `4d52e8767dd1cbf1` | keys renamed for vLLM; 476 tensors, bf16, 178 MB |
 | `irc-v1/adapter_config.json` | `3b0b89d0bc98a79f` | PEFT LORA, r 32, alpha 64, 7 target modules |
+
+## 9. Acceptance verdict for `irc-v1` (Orin NVFP4 lane, base and adapter in one server)
+
+| Set | Base right | Adapter right | Fixed | Newly wrong |
+|---|---|---|---|---|
+| probe | 377/418 | 385/418 | 18 | 10 |
+| real windows 2026-11-09..12-18 | 62/63 | 54/63 | 0 | 8 |
+| earlier windows (incl. made-up) | 27/31 | 31/31 | 4 | 0 |
+| guest lines | 44/48 | 46/48 | 2 | 0 |
+| `/assess` session | 15/17 | 14/17 | 0 | 1 |
+| held-out generated windows | 119/200 | 200/200 | 81 | 0 |
+
+| Rule | Value | Result |
+|---|---|---|
+| A1 probe top-1 drop <= 0.005 | -0.0191 (a gain of 1.9 points) | pass |
+| A2 caller answers newly wrong <= 0 | 9 | **FAIL** |
+| A3 caller misses fixed >= 50% | 6/11 (54.5%) | pass |
+| A4 held-out recall >= 0.9, false alarms <= 0.1 | 1.00 / 0.00 (base 0.23 / 0.04) | pass |
+
+**Verdict: refuse.** Latency: adapter probe median 204 ms vs base 181 ms.
+
+What broke, and why (counts only):
+
+- All 8 real windows turned wrong are small real scanners (10-21 requests, 3-6 probes) the base called
+  abusive at 0.48-0.82; the adapter calls them genuine at 1.0. The generator's `g_crawler` family
+  (1-3 probes, refused = probes, up to 16 requests) and `g_stale_tab` family overlap them, so the
+  adapter learned "small probe counts are harmless".
+- `sess-01`: the base was barely right (0.51 vs 0.48); the adapter moved to `keep_clef` at 0.95. No
+  session-type data was trained or replayed.
+- The adapter is saturated: it answers 1.0 on these windows. Training reached validation NLL ~1e-5 on
+  its own families; two epochs on 40 rows per family over-fit.
+
+Gains worth keeping for v2: every made-up mail-abuse window, guest lines 36 and 43, the held-out
+generated families, and +1.9 points on the public probe set.
