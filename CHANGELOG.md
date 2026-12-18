@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Catalog entry `nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4@c6b695cf`: NVIDIA's own ModelOpt mixed NVFP4/FP8 build of Decision-8B (quantization `modelopt_mixed`, engine `vllm-decision`). On the Orin's Ampere vLLM runs it weight-only through Marlin kernels with bf16 activations.
+- Evidence: `docs/evidence/2026-12-18-accept-orin-decider-nemotron-nvfp4.txt`. The Orin runs the NVFP4 build from the render (init 107.8 s, 12.19 GiB under 32g, restarts 0). Through the gateway it gives the same top answer as BF16 on all 110 irc-lens guest-line, threat-window and session questions (44/48, 27/31, 15/17, unchanged) and scores probe top-1 0.9019. The gateway image stays 0.102.0 until this release, so its advert reads quant `unknown` for the domain until it is re-imaged.
 - Evidence: `docs/evidence/2026-12-18-ab-nemotron-decision-8b-nvfp4-orin.txt`. On the Orin, same image and knobs, NVFP4 vs BF16 on the 418-question probe set: top-1 0.9019 for both, 99.04% top-1 agreement, Brier 0.1584 vs 0.1590, median 177.6 vs 213.0 ms, weights 6.71 vs 15.94 GiB, container 13.59 vs 22.7 GiB.
 
 ### Fixed

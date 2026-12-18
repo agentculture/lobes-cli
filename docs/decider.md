@@ -216,7 +216,7 @@ container 13.59 vs 22.7 GiB
 has no KV cache, so `gpu_mem_util` is only a boot-time free-memory check; a
 smaller value for NVFP4 is unmeasured. The BF16 build stays catalogued as its
 rollback: set the domain's `model` and `revision` back (the shape's comment
-has both), or restore the `~/.lobes` backup taken before the switch.
+has both), or restore the `~/.lobes` backup taken before the switch. The Orin serves it from this render since 2026-12-18, MEASURED live: probe top-1 0.9019, and the same top answer as BF16 on every one of irc-lens's guest lines and threat windows and the session set (110/110), 20-30% faster (`docs/evidence/2026-12-18-accept-orin-decider-nemotron-nvfp4.txt`).
 
 ### Rollback
 

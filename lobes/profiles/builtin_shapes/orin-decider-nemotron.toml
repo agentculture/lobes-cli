@@ -47,6 +47,9 @@
 # boot-time check, not a reservation). vLLM resolves quantization=modelopt_mixed;
 # dtype bfloat16 is the activation dtype. gpu_mem_util and mem_limit stay at
 # the measured BF16 values: a smaller budget is UNMEASURED.
+# FROM THIS RENDER since 2026-12-18 12:33Z, MEASURED: init 107.8 s, 12.19 GiB
+# under 32g at boot, probe top-1 0.9019, and the same top answer as BF16 on all
+# 110 irc-lens / session questions (docs/evidence/2026-12-18-accept-orin-decider-nemotron-nvfp4.txt).
 #
 # Rollback to BF16: model = "nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16",
 # revision = "cb83b363e8cbef0b2345a5f656eee0c5fc820146" (everything else the
