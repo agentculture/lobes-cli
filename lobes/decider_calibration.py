@@ -55,6 +55,14 @@ RULES: dict[str, float] = {
     # least this accuracy and still answers at least this share of questions.
     "abstain_min_eval_accuracy": 0.93,
     "abstain_min_eval_coverage": 0.60,
+    # LIVE GATE, added 2026-12-18 AFTER the first run's results were read (its
+    # first real judgment is the next run). R1-R4 judge the probe set; nothing
+    # reaches a live lane unless it also helps the callers:
+    #   G1 the temperature a live request would get (one per lane: live requests
+    #      carry no probe domain) must pass R1's own test on EVERY caller set;
+    #   G2 the threshold may withhold at most this share of any caller set's
+    #      correct answers (and needs G1 when it was fitted on tempered scores).
+    "live_max_right_withheld": 0.10,
 }
 
 ECE_BINS = 10
@@ -304,8 +312,10 @@ def decide(
     for name, qs in (cases or {}).items():
         wrong = []
         right_abstained = 0
+        right = 0
         for q in tempered(qs):
             top = top_option(q.probs)
+            right += top == q.gold
             if top == q.gold and r3 and tau is not None and q.probs[top] < tau:
                 right_abstained += 1  # the cost: a correct answer withheld
             if top != q.gold:
@@ -333,9 +343,12 @@ def decide(
             "wrong": len(wrong),
             "wrong_abstained": caught,
             "right_abstained": right_abstained,
+            "right": right,
             "verdict": verdict,
             "wrong_answers": wrong,
         }
+
+    live = live_gate(t_default, r3, case_reports, cases or {}, rules)
 
     return {
         "rules": dict(rules),
@@ -358,4 +371,69 @@ def decide(
             "adopted": r3,
         },
         "cases": case_reports,
+        "live": live,
+    }
+
+
+def _passes_r1(before: Mapping[str, float], after: Mapping[str, float], rules: Mapping) -> bool:
+    return (
+        after["nll"] <= before["nll"] * (1 - rules["global_min_nll_gain"])
+        and after["ece"] < before["ece"]
+        and after["brier"] <= before["brier"] + rules["global_max_brier_rise"]
+    )
+
+
+def live_gate(
+    t_live: float,
+    threshold_adopted: bool,
+    case_reports: Mapping[str, dict],
+    cases: Mapping[str, list[Question]],
+    rules: Mapping[str, float] = RULES,
+) -> dict:
+    """G1/G2: may the adopted temperature and threshold reach a live lane?
+
+    No caller evidence means no: an empty case set never passes."""
+    scored = {name: qs for name, qs in cases.items() if qs}
+    temperature: dict[str, dict] = {}
+    for name, qs in scored.items():
+        before, after = metrics(qs, 1.0), metrics(qs, t_live)
+        temperature[name] = {
+            "as_served": before,
+            "with_temperature": after,
+            "passes": _passes_r1(before, after, rules),
+        }
+    g1 = bool(scored) and t_live != 1.0 and all(c["passes"] for c in temperature.values())
+
+    withheld: dict[str, dict] = {}
+    for name in scored:
+        rep = case_reports[name]
+        share = rep["right_abstained"] / rep["right"] if rep["right"] else 0.0
+        withheld[name] = {
+            "right_withheld_share": round(share, 4),
+            "passes": share <= rules["live_max_right_withheld"],
+        }
+    g2 = (
+        threshold_adopted
+        and bool(scored)
+        and all(c["passes"] for c in withheld.values())
+        and (g1 or t_live == 1.0)
+    )
+
+    if not scored:
+        verdict = "nothing goes live: no caller cases to judge on"
+    elif t_live == 1.0 and not threshold_adopted:
+        verdict = "nothing to apply"
+    else:
+        parts = [
+            f"temperature t={t_live} " + ("goes live" if g1 else "stays off"),
+            "threshold " + ("goes live" if g2 else "stays off"),
+        ]
+        verdict = "; ".join(parts)
+    return {
+        "temperature": t_live,
+        "temperature_live": g1,
+        "temperature_by_case": temperature,
+        "threshold_live": g2,
+        "threshold_by_case": withheld,
+        "verdict": verdict,
     }

@@ -10,6 +10,7 @@ import pytest
 
 from lobes.decider_calibration import (
     RULES,
+    live_gate,
     Question,
     choose_threshold,
     decide,
@@ -175,4 +176,27 @@ def test_rules_are_the_pre_registered_values() -> None:
         "abstain_target_accuracy": 0.95,
         "abstain_min_eval_accuracy": 0.93,
         "abstain_min_eval_coverage": 0.60,
+        "live_max_right_withheld": 0.10,
     }
+
+
+def test_live_gate_needs_the_callers_to_benefit() -> None:
+    fit = _synthetic(3000, 3.0, seed=20)
+    evaluate = _synthetic(1500, 3.0, seed=21)
+    # Callers as overconfident as the probe set: the temperature helps them too.
+    helped = decide(fit, evaluate, {"caller": _synthetic(600, 3.0, "caller", 22)})
+    assert helped["live"]["temperature_live"]
+    # Callers already calibrated: the same temperature makes them worse -> stays off.
+    hurt = decide(fit, evaluate, {"caller": _synthetic(600, 1.0, "caller", 23)})
+    assert not hurt["live"]["temperature_live"]
+    assert "stays off" in hurt["live"]["verdict"]
+    # No caller evidence never goes live.
+    assert decide(fit, evaluate)["live"]["verdict"].startswith("nothing goes live")
+
+
+def test_live_gate_threshold_cost_limit() -> None:
+    reports = {"c": {"right_abstained": 3, "right": 10}}
+    cases = {"c": _synthetic(20, 1.0, "c", 24)}
+    assert not live_gate(1.0, True, reports, cases)["threshold_live"]  # 30% withheld
+    reports["c"]["right_abstained"] = 1
+    assert live_gate(1.0, True, reports, cases)["threshold_live"]  # 10% withheld

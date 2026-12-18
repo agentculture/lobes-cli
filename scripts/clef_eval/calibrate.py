@@ -64,6 +64,19 @@ def main(argv: list[str] | None = None) -> int:
             f"{c['wrong_abstained']} abstained, {c['right_abstained']} right answers withheld "
             f"-> {c['verdict']}"
         )
+    live = report["live"]
+    for name, c in live["temperature_by_case"].items():
+        b, a = c["as_served"], c["with_temperature"]
+        print(
+            f"G1 {name}: ECE {b['ece']} -> {a['ece']}, Brier {b['brier']} -> {a['brier']}, "
+            f"NLL {b['nll']} -> {a['nll']} -> {'pass' if c['passes'] else 'fail'}"
+        )
+    for name, c in live["threshold_by_case"].items():
+        print(
+            f"G2 {name}: withholds {c['right_withheld_share']:.0%} of right answers -> "
+            f"{'pass' if c['passes'] else 'fail'}"
+        )
+    print(f"LIVE: {live['verdict']}")
     return 0
 
 
