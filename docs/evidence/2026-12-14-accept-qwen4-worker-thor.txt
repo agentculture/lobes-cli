@@ -1,0 +1,138 @@
+Acceptance transcript: Qwen4-35B-A3B as the Thor's worker (Inkling retired)
+=========================================================================
+Window: 2026-12-14T22:23Z -> 22:40Z (UTC). Operator-approved, including the reboot.
+Spec:   docs/specs/2026-12-14-qwen4-35b-moe-recipe-on-thor.md (frame qwen4-35b-moe-recipe-on-thor)
+Recipe: mjolnir PR #92 (worktree thor:~/git/mjolnir-qwen4 @ 7a433c0),
+        config Qwen/Qwen4-35B-A3B/NVFP4_SFP8_DFLASH2_FG
+Image:  narandill/mjolnir-vllm:v0.35.0rc0.dev
+        (sha256:038c2a1cbed63fcfc7d6b008f67f2a9372defcd148cd733938516c7a145302e8,
+        built on the Thor from pr-92; `mjolnir verify vllm`: 39/39 pass)
+Weights: RadixArk/Qwen4-35B-A3B-NVFP4 @ 7d83fac3c8f0 (44 GB, public, not gated)
+         RadixArk/Qwen4-35B-A3B-Dflash2 @ cb9d9b218715 (754 MB)
+
+Operator decisions recorded at window open:
+  - stop vllm-primary + vllm-multimodal (see PRE-WINDOW FINDING)
+  - smoke, then wire as worker now; the gated bench sweep goes to a later window
+  - announce on mesh #general before stopping the worker
+  - "inkling should be done": Inkling-2-Mini is RETIRED, not kept as a live revert
+
+--- PRE-WINDOW FINDING ---
+model-gear-vllm-primary (Qwen3.8 27B, util 0.58) and model-gear-vllm-multimodal
+(Gemma 26B, util 0.28) were in a restart loop: RestartCount 1460 / 1461 over about
+2 weeks (restart=unless-stopped), even though .env declares PRIMARY_FEASIBLE=false
+and MULTIMODAL_FEASIBLE=false. Each attempt was held by the lobes memory gate
+("need 74698576 KiB, have ~28 GiB" / "need 36061382 KiB"), so neither lane ever
+allocated. Stopping Inkling would have freed enough memory for a gate to pass,
+which means a second vLLM booting beside Qwen4: the d3 collision that hung the
+board on 2026-11-29.
+  -> docker stop both (exit 143), then docker update --restart=no on both
+     (reversible). Neither came back after the reboot.
+
+--- OPEN ---
+22:23:2xZ  mesh #general announcement (worker down ~15-40 min)
+22:23:21Z  pre-stop state: Mem 122G total / 27G available; df 167G free
+22:23:22Z  docker stop -t 30 vllm-primary, vllm-multimodal -> Exited (143)
+22:23:25Z  docker stop -t 30 mjolnir-vllm (Inkling) -> exit 0
+DRAIN      FAILED: available only 27 -> 33 GiB. gpu-mem-guard: unaccounted_kb
+           81,873,612 at Inkling's die, unchanged after its own release pass
+           (compact=1) and flat for the next 80 s. That is ~78 GiB stranded in the
+           driver, the same Thor defect as 2026-11-21 (super-worker, ~97 GiB).
+           Qwen4 at util 0.80 needs ~98.2 GiB, so no boot was attempted on a
+           stranded driver.
+RENAME     docker rename mjolnir-vllm -> mjolnir-vllm-inkling-retired (frees the
+           name; mjolnir serve up hard-codes --name mjolnir-vllm). Not removed.
+22:26:23Z  mesh notice; operator-approved `systemctl reboot`
+22:27:31Z  Thor back: Mem 116 GiB available (driver memory fully recovered);
+           gpu-mem-guard pm-on re-asserted power/control=on
+           embed / rerank / stt-he / gateway / prod-* came back on their own;
+           primary, multimodal, super-worker and inkling-retired stayed down.
+~22:30Z    embed + rerank + gateway healthy (one-vLLM-boot-at-a-time rule);
+           Mem 101 GiB available
+
+--- BOOT ---
+22:30:16Z  boot #1: `mjolnir serve up --model Qwen/Qwen4-35B-A3B
+           --config NVFP4_SFP8_DFLASH2_FG --port 6011`
+           -> exited 1 within seconds, in argument parsing (nothing allocated):
+           huggingface_hub LocalEntryNotFoundError. The .env sets
+           HF_HUB_OFFLINE=1 and vLLM's get_model_path() calls snapshot_download
+           against HF_HUB_CACHE, not --download-dir. mjolnir only exports
+           HF_HUB_CACHE=/data/models/huggingface when $MJOLNIR_HF_CACHE is set.
+           The rehearsed dry-run could not catch this because it does not
+           resolve the model.
+22:31:01Z  boot #2 (failed container removed first):
+           MJOLNIR_HF_CACHE=$HOME/.local/share/mjolnir/models/huggingface \
+           MJOLNIR_CONFIGS_DIR=$HOME/git/mjolnir-qwen4/configs \
+           mjolnir serve up --model Qwen/Qwen4-35B-A3B \
+             --config NVFP4_SFP8_DFLASH2_FG --port 6011
+           Engine banner: vLLM 0.34.0rc1.dev1133+g647a76866
+           Target weights   38.36 s
+           Drafter weights  0.29 s
+           Model loading    41.33 GiB, 43.1 s        (PR-92: ~41.3 GiB)
+           KV memory        43.64 GiB                (PR-92: 53.1 GiB)
+           KV pool          2,504,607 tokens = 9.55x at 262,144
+                                                     (PR-92: ~3.0M tokens)
+           Graph capture    5 s, 0.23 GiB
+           Engine init      196.49 s total
+           /health 200 at about 22:36Z (~5 min from launch)
+           Container restart policy: no (mjolnir default)
+
+   DELTA: the KV pool is ~9.5 GiB / ~17% smaller than PR-92's. This board shares
+   the 0.80 envelope's host with embed + rerank + stt-he + the prod-* stack; the
+   PR board's co-tenancy is not known. Arithmetic, not isolated.
+
+--- SMOKE (direct, http://localhost:6011) ---
+  /v1/models          ['Qwen/Qwen4-35B-A3B']                              PASS
+  17*23               content '391', 45 reasoning tokens, 0.8 s           PASS
+  tool call (qwen4)   finish_reason=tool_calls,
+                      get_weather({"city": "Haifa"}), content ''          PASS
+  reasoning stream    10 reasoning_content chunks, then 4 content chunks,
+                      first reasoning chunk at 0.1 s                      PASS
+
+--- WIRE AS WORKER ---
+  docker network connect lobes_default mjolnir-vllm
+  ~/.lobes/.env (backup .env.bak-20261214-pre-qwen4-worker):
+    WORKER_MODEL=Qwen/Qwen4-35B-A3B (was a stale Super VL line)
+    WORKER_SERVED_NAME=Qwen/Qwen4-35B-A3B         (was thinkingmachines/Inkling-2-Mini)
+    WORKER_MAX_MODEL_LEN=262144                   (was 204800)
+    WORKER_MAX_NUM_SEQS=4                         (was 8)
+    WORKER_TOOL_CALL_PARSER / WORKER_REASONING_PARSER = qwen4  (were inkling)
+    unchanged: WORKER_BASE_URL=http://mjolnir-vllm:8000,
+               WORKER_KV_CACHE_DTYPE=fp8_e4m3, WORKER_FEASIBLE=true
+  lobes-compose.sh --apply up -d --no-deps gateway   (in ~/.lobes) -> healthy
+
+--- VERIFY ---
+  Thor gateway /capabilities worker: model Qwen/Qwen4-35B-A3B, context 262144,
+    ready true, feasible true
+  Thor gateway model=worker: 391 / tool call / reasoning stream, all PASS
+  core gateway (:8001) /capabilities worker: hosted_by thor, proxied true, ready true
+  core gateway model=worker -> 'WORKER-OK' served by Qwen/Qwen4-35B-A3B
+    X-Lobes-Mesh-Member: thor, X-Lobes-Route-Reason: sole-ready
+  mesh #general all-clear posted
+
+--- OPEN ITEMS ---
+  1. NOT MEASURED: the gated `mjolnir bench perf` sweep (c1 @ 0 / 32K, c4,
+     --repeat 2) against PR-92's 74.9 / 83.7 / 197.7 tok/s. Deferred by the
+     operator. Every throughput figure is still upstream's claim.
+  2. CONTRACT MISMATCH: the worker role still advertises image_understanding /
+     video_understanding, but this recipe sets language-model-only: true, so
+     the lane is text-only. Not changed during the window.
+  3. REBOOT SURVIVAL: mjolnir-vllm runs with restart=no, so after a Thor reboot
+     the worker stays down until someone re-runs the boot #2 command. This is
+     deliberate for now: auto-start would race embed/rerank's boot (d3).
+  4. The lane serves from an UNMERGED mjolnir PR branch (worktree
+     ~/git/mjolnir-qwen4 @ 7a433c0). The live Inkling checkout ~/git/mjolnir
+     is untouched.
+  5. core's route header read capacity=8 (Inkling's old max-num-seqs) on the
+     first cross-mesh request; the lane's own max-num-seqs is 4. Expected to
+     correct on the next mesh re-probe. Not re-checked.
+  6. Residue: mjolnir-vllm-inkling-retired (stopped container), Inkling weights
+     19 GiB in ~/.local/share/mjolnir/models/huggingface, the older
+     v0.35.0rc0.dev-inkling-thor image. super-worker (Exited,
+     restart=unless-stopped) remains the cold fallback.
+  7. Final host state: Mem 112 used / 10 GiB available; df 168G free; guard
+     logged one transient low-contiguous snapshot during boot, cleared at 22:36:55Z.
+
+REVERT (if ever needed; one vLLM at a time):
+  docker stop mjolnir-vllm  (it may strand memory -> plan a reboot)
+  -> reboot -> docker start super-worker (or re-boot Inkling from ~/git/mjolnir)
+  -> restore the matching .env.bak -> lobes-compose.sh --apply up -d --no-deps gateway

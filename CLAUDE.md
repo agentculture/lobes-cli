@@ -345,6 +345,27 @@ entry, and the `thor-muse` shape all **stay in-tree** (cite-don't-delete) —
 dormant, not deleted — and the tier vocabulary above still ranks `worker` <
 `muse`. See `docs/gemma-4-31b-nvfp4.md`.
 
+**`worker` today (2026-12-14): Qwen4-35B-A3B on the Jetson AGX Thor**
+(`RadixArk/Qwen4-35B-A3B-NVFP4` + the DFlash2 drafter, K=7; 262144; 4
+sequences), run as the container `mjolnir-vllm` from mjolnir PR #92 by
+`deployments/jetson-agx-thor__qwen4-worker/qwen4-worker-run.sh`, and wired in
+through `WORKER_BASE_URL=http://mjolnir-vllm:8000`. The boot and smoke are
+measured (`docs/evidence/2026-12-14-accept-qwen4-worker-thor.txt`). Throughput
+is **not**: the gated bench sweep has not run, so the 74.9 / 83.7 / 197.7
+tok/s figures are still PR #92's claims. Three cautions:
+
+- **The lane is text-only** (`language-model-only: true`), but the `worker`
+  advert still lists image and video understanding. That mismatch is open.
+- **It does not survive a reboot** (`restart=no`, deliberately, so that it does
+  not race the embed/rerank boots). Boot it with the run script once those are
+  healthy.
+- **Never restart it in place.** Stop, reboot, boot. Stopping a large lane on
+  the Thor strands about 78-97 GiB of driver memory.
+
+Between Bolt (below) and Qwen4, the Thor served `worker` on Nemotron 3.5
+Super VL and then on Inkling-2-Mini, which is retired. Their records are in a
+separate PR.
+
 **`worker` re-checkpointed again (2026-10-26, operator decision): Nemotron 3.5
 Bolt 74B-A9B 24GB, hosted on the DGX Spark.** The catalog's `worker` role_hint
 moved from `nvidia/Qwen3.6-35B-A3B-NVFP4` (now a kept candidate) to
