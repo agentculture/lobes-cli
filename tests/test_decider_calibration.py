@@ -10,13 +10,13 @@ import pytest
 
 from lobes.decider_calibration import (
     RULES,
-    live_gate,
     Question,
     choose_threshold,
     decide,
     domain_of,
     ece,
     fit_temperature,
+    live_gate,
     load_run,
     metrics,
     selective,
