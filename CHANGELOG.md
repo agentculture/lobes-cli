@@ -13,7 +13,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- `lobes-compose.sh` (the lobes-deploy skill) refuses when `lobes fleet files` cannot answer: `lobes` not on PATH, the command failing, or no `-f` chain. Before, an empty chain let compose fall back to `docker-compose.yml` + `docker-compose.override.yml` alone, dropping the shape override. On the Orin, 2026-12-18, over a non-interactive ssh, that recreated `decider-general` from its base definition (a Clef sidecar) for about a minute before it was removed. No request was served by it.
+- `lobes-compose.sh` (the lobes-deploy skill) refuses when `lobes fleet files` cannot answer: `lobes` not on PATH, the command failing, or no `-f` chain. Before, an empty chain let compose fall back to `docker-compose.yml` + `docker-compose.override.yml` alone, dropping the shape override. On the Orin, 2026-12-18, over a non-interactive ssh, that recreated `decider-general` from its base definition (a Clef sidecar) for under a minute before it was removed: too short for a 27B load, so it never answered. No decider request had arrived in the 10 minutes before.
 
 ### Changed
 
