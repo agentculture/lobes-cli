@@ -190,3 +190,10 @@ def test_the_served_name_follows_general_else_the_first_domain() -> None:
         },
     )
     assert decider_domains_env(shape, profile)["DECIDER_SERVED_NAME"] == "a/first"
+
+
+def test_the_served_name_is_in_the_deployment_lock_allowlist() -> None:
+    # The render writes it, so a hand edit on the box must show up as lock drift.
+    from lobes.runtime._lock import lock_keys
+
+    assert "DECIDER_SERVED_NAME" in lock_keys()
