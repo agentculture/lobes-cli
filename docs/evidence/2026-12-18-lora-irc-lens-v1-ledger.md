@@ -46,7 +46,9 @@ UTC. `~` marks a time rebuilt afterwards from file times; the rest were written 
 | 21:50:10 | Orin: spike lane `dec8b-lora` relaunched with `--max-loras 1 --lora-modules irc-v1=/adapters/irc-v1` beside the live decider (0 live requests in the prior 10 min, 22.5 GB available), memory guard on. Eval sets copied to `~/dec8b-eval` (private, deleted after). |
 | 21:50:53 | GLM healthy again (spark2 `/health` 200); a real chat request answered at 21:50:58. **GLM downtime 21:23:58-21:50:53, about 27 min.** |
 | 21:54:14 | Orin: vLLM loaded `irc-v1` on the NVFP4 build (the renamed keys accepted, no warnings). |
-| 21:54 | Eval started: `scripts/clef_lora/run_eval.sh`, 6 sets x (base `clef`, adapter `irc-v1`) in the same server, sequential. |
+| 22:00:12 | Eval started: `scripts/clef_lora/run_eval.sh`, 6 sets x (base `clef`, adapter `irc-v1`) in the same server, sequential (an earlier row said 21:54; corrected). |
+| 22:00:28-22:03:17 | Caller sets and held-out windows done, base and adapter (real windows 63, earlier windows 45, lines 48, session 12, held-out 200). Probe set running. |
+| 22:05 | Preview (not the verdict; probe still running): A2 already fails. 8 real windows the base got right turn wrong, all real small scanners (10-21 requests, 3-6 probes) the base called abusive at 0.48-0.82 and the adapter calls genuine at 1.0; plus sess-01 (base 0.51 right, adapter 0.05). Cause: the generator's crawler (1-3 probes, up to 16 requests) and stale-tab genuine families overlap real small scanners. Gains: all 4 made-up mail-abuse windows, 2 guest lines, held-out 119 -> 200/200. |
 
 ## 1. Why an adapter, and what it must fix
 
