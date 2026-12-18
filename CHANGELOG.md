@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.102.0] - 2026-12-18
+
+### Added
+
+- A native decider backend, `vllm-systemone`. For decision models whose engine serves `POST /v1/systemone` itself (vLLM's `NemotronForDecision`), a `[decider_domains.<name>]` table can run the engine directly, with no lobes sidecar. It requires a digest-pinned `image`, and takes optional `served_aliases`: extra model names the engine also answers to, and `dtype` (a vLLM `--dtype`). A key the chosen backend would ignore is refused: native-only keys on a sidecar backend, and the sidecar-only `device` on a native one. The domain's flags go to `vllm serve`, with `max_model_len` also used as `--max-num-batched-tokens`. The gateway advertises `max_model_len - 1`, the input window a caller can actually send.
+- The built-in shape `orin-decider-nemotron`: `orin-embed` plus `decider:general` on `nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16` @ `cb83b363`, using NVIDIA's image for the model (multi-arch index digest), `gpu_mem_util 0.38`, `max_model_len 16385`, `mem_limit 32g`, `dtype bfloat16` and `served_aliases = "clef"`. These are the values measured on the Jetson AGX Orin on 2026-12-17. The render itself is DECLARED/UNVALIDATED (#108). `orin-decider` (Clef) remains its rollback.
+- Catalog: `nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16` (load-tested, `task = "decide"`), with a new engine value `vllm-decision`. It is not a generate gear, so `lobes switch` refuses it.
+
+### Changed
+
+- `DECIDER_BACKENDS` is now the sidecar backends (`DECIDER_SIDECAR_BACKENDS`, which still mirror the sidecar's own) plus the native ones (`DECIDER_NATIVE_BACKENDS`).
+- `docs/decider.md` and `CLAUDE.md` record that the Orin's `decider:general` has served Nemotron Decision-8B since 2026-12-17, how it is wired, and its known gaps (no `unclear`, mail-abuse windows missed).
+
 ## [0.101.1] - 2026-12-18
 
 ### Added
