@@ -242,6 +242,76 @@ def _by_domain(qs: Iterable[Question]) -> dict[str, list[Question]]:
     return dict(out)
 
 
+def _domain_entry(
+    f_qs: list[Question], e_qs: list[Question], t_default: float, rules: Mapping[str, float]
+) -> dict:
+    """R2 for one domain: its own temperature only when it earns one on eval."""
+    entry: dict = {"fit_questions": len(f_qs), "eval_questions": len(e_qs)}
+    t_dom = None
+    if len(f_qs) >= rules["domain_min_fit_questions"]:
+        t_dom = fit_temperature(f_qs)
+        entry["fitted_temperature"] = t_dom
+        # A fit pinned to the search range (e.g. a domain the fit run got
+        # 100% right) is degenerate; R2 still judges it on the eval run.
+        entry["fit_at_bound"] = fit_at_bound(t_dom)
+    if e_qs:
+        entry["eval_uncalibrated"] = metrics(e_qs, 1.0)
+        entry["eval_default"] = metrics(e_qs, t_default)
+        if t_dom is not None:
+            entry["eval_own"] = metrics(e_qs, t_dom)
+    own = (
+        t_dom is not None
+        and len(e_qs) >= rules["domain_min_eval_questions"]
+        and entry["eval_own"]["nll"]
+        <= entry["eval_default"]["nll"] * (1 - rules["domain_min_nll_gain"])
+    )
+    entry["adopted_temperature"] = t_dom if own else t_default
+    entry["verdict"] = "own temperature" if own else "default temperature"
+    return entry
+
+
+def _case_report(qs: list[Question], cut: float | None) -> dict:
+    """R4 for one caller set, already tempered; ``cut`` is the adopted threshold or None."""
+    wrong = []
+    right_abstained = 0
+    right = 0
+    for q in qs:
+        top = top_option(q.probs)
+        conf = q.probs[top]
+        abstains = cut is not None and conf < cut
+        if top == q.gold:
+            right += 1
+            right_abstained += abstains  # the cost: a correct answer withheld
+            continue
+        wrong.append(
+            {
+                "id": q.qid,
+                "gold": q.gold,
+                "answer": top,
+                "confidence": round(conf, 4),
+                "abstains": abstains,
+            }
+        )
+    caught = sum(w["abstains"] for w in wrong)
+    if not wrong:
+        verdict = "no wrong answers"
+    elif caught == len(wrong):
+        verdict = "closed by abstention"
+    elif caught:
+        verdict = "partly closed by abstention; the rest needs training (step 3)"
+    else:
+        verdict = "not closed by calibration; needs training (step 3)"
+    return {
+        "questions": len(qs),
+        "wrong": len(wrong),
+        "wrong_abstained": caught,
+        "right_abstained": right_abstained,
+        "right": right,
+        "verdict": verdict,
+        "wrong_answers": wrong,
+    }
+
+
 def decide(
     fit: list[Question],
     evaluate: list[Question],
@@ -256,40 +326,15 @@ def decide(
     # R1: one temperature for everything.
     t_global = fit_temperature(fit)
     base, cal = metrics(evaluate, 1.0), metrics(evaluate, t_global)
-    r1 = (
-        cal["nll"] <= base["nll"] * (1 - rules["global_min_nll_gain"])
-        and cal["ece"] < base["ece"]
-        and cal["brier"] <= base["brier"] + rules["global_max_brier_rise"]
-    )
+    r1 = _passes_r1(base, cal, rules)
     t_default = t_global if r1 else 1.0
 
     # R2: per-domain temperatures where a domain earns its own.
     fit_d, eval_d = _by_domain(fit), _by_domain(evaluate)
-    domains: dict[str, dict] = {}
-    for dom in sorted(set(fit_d) | set(eval_d)):
-        f_qs, e_qs = fit_d.get(dom, []), eval_d.get(dom, [])
-        entry: dict = {"fit_questions": len(f_qs), "eval_questions": len(e_qs)}
-        t_dom = None
-        if len(f_qs) >= rules["domain_min_fit_questions"]:
-            t_dom = fit_temperature(f_qs)
-            entry["fitted_temperature"] = t_dom
-            # A fit pinned to the search range (e.g. a domain the fit run got
-            # 100% right) is degenerate; R2 still judges it on the eval run.
-            entry["fit_at_bound"] = fit_at_bound(t_dom)
-        if e_qs:
-            entry["eval_uncalibrated"] = metrics(e_qs, 1.0)
-            entry["eval_default"] = metrics(e_qs, t_default)
-            if t_dom is not None:
-                entry["eval_own"] = metrics(e_qs, t_dom)
-        own = (
-            t_dom is not None
-            and len(e_qs) >= rules["domain_min_eval_questions"]
-            and entry["eval_own"]["nll"]
-            <= entry["eval_default"]["nll"] * (1 - rules["domain_min_nll_gain"])
-        )
-        entry["adopted_temperature"] = t_dom if own else t_default
-        entry["verdict"] = "own temperature" if own else "default temperature"
-        domains[dom] = entry
+    domains = {
+        dom: _domain_entry(fit_d.get(dom, []), eval_d.get(dom, []), t_default, rules)
+        for dom in sorted(set(fit_d) | set(eval_d))
+    }
 
     def t_for(q: Question) -> float:
         return domains.get(q.domain, {}).get("adopted_temperature", t_default)
@@ -308,45 +353,8 @@ def decide(
     )
 
     # R4: do the adopted temperature and threshold close the callers' gaps?
-    case_reports: dict[str, dict] = {}
-    for name, qs in (cases or {}).items():
-        wrong = []
-        right_abstained = 0
-        right = 0
-        for q in tempered(qs):
-            top = top_option(q.probs)
-            right += top == q.gold
-            if top == q.gold and r3 and tau is not None and q.probs[top] < tau:
-                right_abstained += 1  # the cost: a correct answer withheld
-            if top != q.gold:
-                conf = q.probs[top]
-                wrong.append(
-                    {
-                        "id": q.qid,
-                        "gold": q.gold,
-                        "answer": top,
-                        "confidence": round(conf, 4),
-                        "abstains": bool(r3 and tau is not None and conf < tau),
-                    }
-                )
-        caught = sum(w["abstains"] for w in wrong)
-        if not wrong:
-            verdict = "no wrong answers"
-        elif caught == len(wrong):
-            verdict = "closed by abstention"
-        elif caught:
-            verdict = "partly closed by abstention; the rest needs training (step 3)"
-        else:
-            verdict = "not closed by calibration; needs training (step 3)"
-        case_reports[name] = {
-            "questions": len(qs),
-            "wrong": len(wrong),
-            "wrong_abstained": caught,
-            "right_abstained": right_abstained,
-            "right": right,
-            "verdict": verdict,
-            "wrong_answers": wrong,
-        }
+    cut = tau if r3 else None
+    case_reports = {name: _case_report(tempered(qs), cut) for name, qs in (cases or {}).items()}
 
     live = live_gate(t_default, r3, case_reports, cases or {}, rules)
 
@@ -402,7 +410,8 @@ def live_gate(
             "with_temperature": after,
             "passes": _passes_r1(before, after, rules),
         }
-    g1 = bool(scored) and t_live != 1.0 and all(c["passes"] for c in temperature.values())
+    no_temperature = math.isclose(t_live, 1.0)
+    g1 = bool(scored) and not no_temperature and all(c["passes"] for c in temperature.values())
 
     withheld: dict[str, dict] = {}
     for name in scored:
@@ -416,12 +425,12 @@ def live_gate(
         threshold_adopted
         and bool(scored)
         and all(c["passes"] for c in withheld.values())
-        and (g1 or t_live == 1.0)
+        and (g1 or no_temperature)
     )
 
     if not scored:
         verdict = "nothing goes live: no caller cases to judge on"
-    elif t_live == 1.0 and not threshold_adopted:
+    elif no_temperature and not threshold_adopted:
         verdict = "nothing to apply"
     else:
         parts = [
