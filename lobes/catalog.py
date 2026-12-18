@@ -1539,6 +1539,32 @@ SUPPORTED_MODELS: tuple[SupportedModel, ...] = (
         hf_revision="cb83b363e8cbef0b2345a5f656eee0c5fc820146",
     ),
     SupportedModel(
+        id="nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4",
+        # NVIDIA's own quantized build of the BF16 entry above (ModelOpt 0.48.0,
+        # quantization-aware distillation): a MIXED_PRECISION checkpoint, 139
+        # projections NVFP4 (group 16) + 99 FP8, lm_head and embed_tokens bf16;
+        # 6.7 GB. Weight-only on the Orin's Ampere: vLLM resolves
+        # quantization=modelopt_mixed and runs Marlin FP8 / NVFP4 kernels with
+        # bf16 activations. Not our quant (no healing).
+        # MEASURED on the Orin, 2026-12-18, same image and knobs as the BF16
+        # build (docs/evidence/2026-12-18-ab-nemotron-decision-8b-nvfp4-orin.txt):
+        # 418-question probe top-1 0.9019 (BF16 0.9019), 99.04% top-1 agreement,
+        # Brier 0.1584 (0.1590), median 177.6 ms (213.0), weights 6.71 GiB
+        # (15.94), container 13.59 GiB (22.7). Serves decider:general on the Orin
+        # through the orin-decider-nemotron shape since 2026-12-18.
+        role_hint="candidate",
+        shape="decision model (Ministral-3 8B dense, bidirectional attention)",
+        context="128K window per read",
+        native_max_model_len=131072,
+        tool_parser="",
+        quantization="modelopt_mixed",
+        status="load-tested",
+        doc="decider.md",
+        task="decide",
+        engine=ENGINE_VLLM_DECISION,
+        hf_revision="c6b695cf42f0130b159163e580d1af765c9fd804",
+    ),
+    SupportedModel(
         id="culture-dev/clef-27b-NVFP4",
         # Our own NVFP4 (W4A4) build of Cloudflare/clef@2f3de3dd for Blackwell
         # (orin-decision-models t20/t22, d4/d5): FP4 weights + activations, block
