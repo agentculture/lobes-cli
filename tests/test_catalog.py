@@ -1049,7 +1049,7 @@ def test_serves_with_vllm_unchanged_for_every_current_catalog_entry() -> None:
     assert _GGUF_ID not in vllm_ids
     assert _RADIXARK_TARGET_ID not in vllm_ids
     assert _RADIXARK_DRAFTER_ID not in vllm_ids
-    assert len(vllm_ids) == len(SUPPORTED_MODELS) - len(non_vllm_ids)
+    assert len(vllm_ids) == len(SUPPORTED_MODELS) - 10
 
 
 def test_exactly_one_llama_cpp_gear_and_it_is_the_gguf_cortex() -> None:

@@ -79,6 +79,8 @@ def test_the_measured_budget_is_rendered() -> None:
     assert flag("--gpu-memory-utilization") == "0.38"
     # One read must fit one scheduling step: both budgets are the same.
     assert flag("--max-model-len") == flag("--max-num-batched-tokens") == "16385"
+    # The measured run passed --dtype bfloat16 explicitly; the render matches it.
+    assert flag("--dtype") == "bfloat16"
 
 
 def test_replies_name_the_real_checkpoint_and_clef_callers_still_work() -> None:
@@ -141,6 +143,13 @@ def _domain_shape(**domain: str) -> Shape:
         # Aliases are plain names, comma-separated.
         {"backend": "vllm-systemone", "model": "m/x", "mem_limit": "8g", "image": _IMAGE,
          "served_aliases": "clef, other"},
+        # The engine has no device knob: a sidecar-only key is refused, not dropped.
+        {"backend": "vllm-systemone", "model": "m/x", "mem_limit": "8g", "image": _IMAGE,
+         "device": "cuda:1"},
+        # dtype is native-only, and only a vLLM --dtype value.
+        {"backend": "clef", "model": "m/x", "mem_limit": "8g", "dtype": "bfloat16"},
+        {"backend": "vllm-systemone", "model": "m/x", "mem_limit": "8g", "image": _IMAGE,
+         "dtype": "bf16"},
     ],
 )  # fmt: skip
 def test_invalid_native_domains_are_refused(domain: dict) -> None:

@@ -391,6 +391,8 @@ def native_decider_command(spec: Mapping[str, str]) -> list[str]:
     in_container_any = "0.0.0.0"  # nosec B104
     argv += ["--served-model-name", *names, "--host", in_container_any]
     argv += ["--port", str(DECIDER_PORT)]
+    if "dtype" in spec:
+        argv += ["--dtype", spec["dtype"]]
     if "max_model_len" in spec:
         argv += ["--max-model-len", spec["max_model_len"]]
         argv += ["--max-num-batched-tokens", spec["max_model_len"]]

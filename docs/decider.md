@@ -181,6 +181,11 @@ multi-arch index digest) and the flags go straight to `vllm serve`:
   `decider.assess`, pocketsync) sends `"model": "clef"`, and vLLM refuses a name
   it does not serve. Replies still name the real checkpoint, which is the first
   served name, so the swap stays visible.
+- `dtype = "bfloat16"`, the measured run's explicit `--dtype`.
+
+A native domain refuses `device` (vLLM has no such flag here), and a sidecar
+domain refuses `image`, `served_aliases` and `dtype`, so no key is silently
+ignored.
 
 Measured on the Orin, 2026-12-17, zero-shot: top-1 0.9043 on the 418-question
 probe set (Clef W4A16 0.9354), Brier 0.158 (0.096), 209 ms median on short

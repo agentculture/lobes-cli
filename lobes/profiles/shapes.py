@@ -300,7 +300,10 @@ DECIDER_NATIVE_BACKENDS: tuple[str, ...] = ("vllm-systemone",)
 DECIDER_BACKENDS: tuple[str, ...] = DECIDER_SIDECAR_BACKENDS + DECIDER_NATIVE_BACKENDS
 #: Keys only a native backend takes: the pinned engine image, and the extra
 #: names the engine also answers to (callers that hard-code "model":"clef").
-_DECIDER_NATIVE_ONLY_KEYS: tuple[str, ...] = ("image", "served_aliases")
+_DECIDER_NATIVE_ONLY_KEYS: tuple[str, ...] = ("image", "served_aliases", "dtype")
+#: Keys only the lobes sidecar reads (DECIDER_DEVICE); the native engine has
+#: no equivalent flag, so a native domain refuses them rather than drop them.
+_DECIDER_SIDECAR_ONLY_KEYS: tuple[str, ...] = ("device",)
 DECIDER_DOMAIN_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
 _DECIDER_REQUIRED_KEYS: tuple[str, ...] = ("backend", "model", "mem_limit")
 _DECIDER_OPTIONAL_KEYS: tuple[str, ...] = (
@@ -333,6 +336,7 @@ _DECIDER_VALUE_RE: dict[str, re.Pattern[str]] = {
     # A registry reference pinned by digest, never a floating tag.
     "image": re.compile(r"[a-z0-9][a-z0-9._/-]*@sha256:[0-9a-f]{64}", re.ASCII),
     "served_aliases": re.compile(r"[a-z0-9][a-z0-9._-]*(,[a-z0-9][a-z0-9._-]*)*", re.ASCII),
+    "dtype": re.compile(r"auto|bfloat16|float16|float32"),
 }
 _DECIDER_VALUE_HINT: dict[str, str] = {
     "backend": f"choose one of: {', '.join(DECIDER_BACKENDS)}",
@@ -346,6 +350,7 @@ _DECIDER_VALUE_HINT: dict[str, str] = {
     "kv_cache_memory_bytes": "a positive byte count, e.g. '4294967296' (4 GiB)",
     "image": "an image pinned by digest, e.g. 'vllm/vllm-openai@sha256:<64 hex>'",
     "served_aliases": "comma-separated extra model names, e.g. 'clef'",
+    "dtype": "a vLLM --dtype: auto, bfloat16, float16 or float32",
 }
 
 
@@ -388,24 +393,33 @@ def _parse_decider_domain(name: str, domain: str, table: Any) -> dict[str, str]:
                 message=f"{where}.{key} = {value!r} is not a valid {key}",
                 remediation=_DECIDER_VALUE_HINT[key],
             )
-    if table["backend"] not in DECIDER_BACKENDS:
+    _check_decider_backend_keys(where, table)
+    return dict(table)
+
+
+def _check_decider_backend_keys(where: str, table: Mapping[str, str]) -> None:
+    """Refuse a backend outside the known set, and keys the backend would ignore."""
+    backend = table["backend"]
+    if backend not in DECIDER_BACKENDS:
         raise _shape_error(
-            message=f"{where}.backend {table['backend']!r} is not a decider backend",
+            message=f"{where}.backend {backend!r} is not a decider backend",
             remediation=f"choose one of: {', '.join(DECIDER_BACKENDS)}",
         )
-    native = table["backend"] in DECIDER_NATIVE_BACKENDS
+    native = backend in DECIDER_NATIVE_BACKENDS
     if native and "image" not in table:
         raise _shape_error(
-            message=f"{where}: backend {table['backend']!r} needs a pinned 'image'",
+            message=f"{where}: backend {backend!r} needs a pinned 'image'",
             remediation='add image = "<repo>@sha256:<digest>" (the engine runs from it)',
         )
-    stray = [key for key in _DECIDER_NATIVE_ONLY_KEYS if key in table and not native]
+    # A key the chosen backend never renders would be a silent no-op: refuse it.
+    ignored = _DECIDER_SIDECAR_ONLY_KEYS if native else _DECIDER_NATIVE_ONLY_KEYS
+    stray = [key for key in ignored if key in table]
     if stray:
+        kind = "sidecar backends" if native else ", ".join(DECIDER_NATIVE_BACKENDS)
         raise _shape_error(
-            message=f"{where}: {stray!r} only apply to {', '.join(DECIDER_NATIVE_BACKENDS)}",
-            remediation=f'drop {stray!r}, or use backend = "vllm-systemone"',
+            message=f"{where}: {stray!r} only apply to {kind}, not {backend!r}",
+            remediation=f"drop {stray!r}",
         )
-    return dict(table)
 
 
 def _parse_decider_domains(

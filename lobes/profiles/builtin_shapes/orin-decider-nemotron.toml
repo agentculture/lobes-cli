@@ -18,7 +18,11 @@
 #   reserves one token for the readout, so 16,384 input tokens per read; the
 #   render also sets --max-num-batched-tokens to it -- one read must fit one
 #   scheduling step), weights 15.94 GiB, container peak 22.19 GiB under 32g,
-#   init 99 s, 418-question probe top-1 0.9043 zero-shot.
+#   init 99 s, 418-question probe top-1 0.9043 zero-shot. dtype bfloat16 is the
+#   run's explicit --dtype (the checkpoint's own config is bf16 too). Two run
+#   flags are deliberately NOT rendered: HF_HUB_OFFLINE=1 (a fresh box must be
+#   able to download the pinned revision) and --shm-size 1g (`ipc: host` makes
+#   it moot).
 # Served live as decider:general since 2026-12-17 from that plain run
 # (docs/evidence/2026-12-17-live-nemotron-decision-8b-orin.txt). Booting it FROM
 # THIS RENDER is still to do, so the render stays DECLARED/UNVALIDATED.
@@ -47,6 +51,7 @@ image = "vllm/vllm-openai@sha256:5a518e6015c5a32d379bb63d1c6ec8786ff9f540199c9da
 model = "nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16"
 revision = "cb83b363e8cbef0b2345a5f656eee0c5fc820146"
 served_aliases = "clef"
+dtype = "bfloat16"
 mem_limit = "32g"
 gpu_mem_util = "0.38"
 max_model_len = "16385"
