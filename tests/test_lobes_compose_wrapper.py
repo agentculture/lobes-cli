@@ -34,8 +34,13 @@ def _run(
         stub.chmod(0o755)
         path = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
     else:
-        # Only the tools the wrapper needs, never a real `lobes`.
-        path = os.pathsep.join(str(Path(shutil.which(t)).parent) for t in ("bash", "mkdir"))
+        # A private bin holding only links to the tools the wrapper runs, so a
+        # real `lobes` anywhere on the runner (even in /usr/bin) cannot leak in.
+        tools = tmp_path / "tools"
+        tools.mkdir(exist_ok=True)
+        for tool in ("bash", "env"):
+            (tools / tool).symlink_to(shutil.which(tool))
+        path = str(tools)
     env = {**os.environ, "PATH": path}
     return subprocess.run(  # nosec B603 - fixed local script, test-only args
         ["bash", str(WRAPPER), "--compose-dir", str(deploy), *args],
@@ -113,3 +118,5 @@ def test_no_file_chain_is_refused(tmp_path, stub_body) -> None:
     assert out.returncode == 2
     assert "REFUSED" in out.stderr
     assert "docker compose" not in out.stdout
+    if stub_body is None:
+        assert "not on PATH" in out.stderr

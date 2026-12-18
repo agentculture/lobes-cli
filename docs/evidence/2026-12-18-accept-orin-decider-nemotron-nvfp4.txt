@@ -6,7 +6,8 @@ status: PASS. decider:general is served by the rendered model-gear-decider-gener
         session set it gives the SAME top answer as the BF16 build on every question (110/110).
 
 == what was deployed ==
-lobes-cli 0.103.0, a wheel built from this PR's branch (stacked PRs get no CI, so no TestPyPI build),
+lobes-cli 0.103.0, a wheel built from this PR's branch (no CI had run on the branch at deploy
+time, 12:28Z, so there was no TestPyPI build yet; CI ran after the PR joined a stack at 13:09Z),
 installed with `uv tool install --force`. Backup first: ~/.lobes.bak-20261218T122929Z-pre-nvfp4
 (logs and compile caches excluded; diff -rq identical).
 `lobes init --shape orin-decider-nemotron --profile orin --apply`, WITHOUT --force. Changed:
