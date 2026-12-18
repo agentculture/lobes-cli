@@ -43,6 +43,8 @@ UTC. `~` marks a time rebuilt afterwards from file times; the rest were written 
 | 21:49:00-01 | GLM restarted: `docker start` on spark (rank 1) and spark2 (rank 0) together. GLM downtime began 21:23:58. |
 | 21:49 | Step-80 adapter converted for vLLM: tensor keys `base_model.model.encoder.layers.*` renamed to `base_model.model.model.layers.*` (AutoModel's internal name vs the checkpoint's), `target_modules` reduced to the 7 projection names. 476 tensors, byte-identical after the rename. |
 | 21:5x | Adapter copied to the workstation and the Orin (`~/dec8b-lora/adapters/irc-v1`); hashes match. |
+| 21:50:10 | Orin: spike lane `dec8b-lora` relaunched with `--max-loras 1 --lora-modules irc-v1=/adapters/irc-v1` beside the live decider (0 live requests in the prior 10 min, 22.5 GB available), memory guard on. Eval sets copied to `~/dec8b-eval` (private, deleted after). |
+| 21:50:53 | GLM healthy again (spark2 `/health` 200); a real chat request answered at 21:50:58. **GLM downtime 21:23:58-21:50:53, about 27 min.** |
 
 ## 1. Why an adapter, and what it must fix
 
