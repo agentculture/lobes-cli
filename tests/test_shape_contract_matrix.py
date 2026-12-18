@@ -307,6 +307,13 @@ def test_matrix_enumerates_the_documented_reference_cells() -> None:
         ("orin-decider", "worker"),
         ("orin-decider", "associate"),
         ("orin-decider", "hand"),
+        # orin-decider-nemotron: the same shape with another decider checkpoint.
+        ("orin-decider-nemotron", "cortex"),
+        ("orin-decider-nemotron", "senses"),
+        ("orin-decider-nemotron", "muse"),
+        ("orin-decider-nemotron", "worker"),
+        ("orin-decider-nemotron", "associate"),
+        ("orin-decider-nemotron", "hand"),
         ("orin-small", "cortex"),
         ("orin-small", "senses"),
         ("orin-small", "muse"),

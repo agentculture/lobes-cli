@@ -76,6 +76,11 @@ ENGINE_SENTENCE_TRANSFORMERS = "sentence-transformers"
 # gear. `serves_with_vllm` is False for it, which keeps `lobes switch` from
 # offering it as a generate gear.
 ENGINE_DECIDER_SIDECAR = "decider-sidecar"
+# A sixth engine value (2026-12-17): a decision checkpoint whose ENGINE serves
+# POST /v1/systemone itself -- vLLM's NemotronForDecision (vllm#69723) -- so no
+# lobes sidecar runs in front of it. Like the sidecar it is NOT a generate gear:
+# `serves_with_vllm` is False, so `lobes switch` never offers it.
+ENGINE_VLLM_DECISION = "vllm-decision"
 
 #: Every engine a catalog entry may declare. ``tests/test_catalog.py`` pins it.
 ENGINES: tuple[str, ...] = (
@@ -84,6 +89,7 @@ ENGINES: tuple[str, ...] = (
     ENGINE_SGLANG,
     ENGINE_DECIDER_SIDECAR,
     ENGINE_SENTENCE_TRANSFORMERS,
+    ENGINE_VLLM_DECISION,
 )
 
 
@@ -1505,6 +1511,32 @@ SUPPORTED_MODELS: tuple[SupportedModel, ...] = (
         task="decide",
         engine=ENGINE_DECIDER_SIDECAR,
         hf_revision="4daaa224c6dc553b13120bb10414a7e7de7a5a95",
+    ),
+    SupportedModel(
+        id="nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16",
+        # NVIDIA's decision model (OpenMDW-1.1; a Ministral-3 8B with bidirectional
+        # attention, post-trained from Nemotron-Labs-Diffusion-8B). TEXT ONLY;
+        # answers choice / noul / score. Served by vLLM's own NemotronForDecision
+        # on POST /v1/systemone (no lobes sidecar) from NVIDIA's image, on the
+        # Jetson AGX Orin through the orin-decider-nemotron shape.
+        # MEASURED on the Orin, 2026-12-17, zero-shot
+        # (docs/evidence/2026-12-17-spike-nemotron-decision-8b-orin.txt): Clef's
+        # 418-question probe set top-1 0.9043 (Clef W4A16 0.9354), Brier 0.158,
+        # 209 ms median on short single-question requests, peak 22.2 GiB at
+        # util 0.38. Live-case A/B on the callers' own requests in
+        # docs/evidence/2026-12-17-live-nemotron-decision-8b-orin.txt.
+        # hf_revision = the commit those runs used.
+        role_hint="candidate",
+        shape="decision model (Ministral-3 8B dense, bidirectional attention)",
+        context="128K window per read",
+        native_max_model_len=131072,
+        tool_parser="",
+        quantization="none",
+        status="load-tested",
+        doc="decider.md",
+        task="decide",
+        engine=ENGINE_VLLM_DECISION,
+        hf_revision="cb83b363e8cbef0b2345a5f656eee0c5fc820146",
     ),
     SupportedModel(
         id="culture-dev/clef-27b-NVFP4",

@@ -1,0 +1,57 @@
+# The Jetson AGX Orin 64GB DECIDER shape, Nemotron variant (2026-12-17).
+#
+# orin-embed (embedder + reranker + the gemma2-embed lane, unchanged) PLUS the
+# decider role's default domain, `decider:general`, served by
+#   nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16 @ cb83b363 (OpenMDW-1.1, text only)
+# through vLLM's OWN POST /v1/systemone (NemotronForDecision, vllm#69723) --
+# backend `vllm-systemone`, no lobes sidecar. The engine runs from NVIDIA's image
+# for this model, pinned by its multi-arch index digest (tag
+# nemotron-3.5-decision-8b; the arm64 child carries vLLM 0.35.0rc1.dev724,
+# torch 2.14.0+cu132). Head_dim 128, so FlashAttention serves its bidirectional
+# reads on the Orin's Ampere sm_87.
+#
+# MEASURED, but NOT through this render (#108): the values below are the ones a
+# plain `docker run` of the same image used on the Orin beside the live
+# orin-embed lanes (docs/evidence/2026-12-17-spike-nemotron-decision-8b-orin.txt):
+#   gpu_mem_util 0.38 (the default 0.92 is REFUSED at boot even with a fixed KV
+#   pool: vLLM checks util against free memory), max_model_len 16385 (vLLM
+#   reserves one token for the readout, so 16,384 input tokens per read; the
+#   render also sets --max-num-batched-tokens to it -- one read must fit one
+#   scheduling step), weights 15.94 GiB, container peak 22.19 GiB under 32g,
+#   init 99 s, 418-question probe top-1 0.9043 zero-shot. dtype bfloat16 is the
+#   run's explicit --dtype (the checkpoint's own config is bf16 too). Two run
+#   flags are deliberately NOT rendered: HF_HUB_OFFLINE=1 (a fresh box must be
+#   able to download the pinned revision) and --shm-size 1g (`ipc: host` makes
+#   it moot).
+# Served live as decider:general since 2026-12-17 from that plain run
+# (docs/evidence/2026-12-17-live-nemotron-decision-8b-orin.txt). Booting it FROM
+# THIS RENDER is still to do, so the render stays DECLARED/UNVALIDATED.
+#
+# served_aliases = "clef": every current caller (irc-lens, culture-rules
+# decider.assess, pocketsync) sends "model": "clef", and vLLM rejects a name it
+# does not serve. Replies still name the real checkpoint (its id is the first
+# served name), so the substitution is visible.
+#
+# orin-decider (Clef W4A16) is the rollback shape: restore the ~/.lobes backup
+# taken before the switch; a re-render alone is not a rollback.
+name = "orin-decider-nemotron"
+summary = "Jetson AGX Orin 64GB -- orin-embed (embedder + reranker + gemma2-embed) plus decider:general (Nemotron Decision-8B BF16, vllm-systemone)"
+
+hosts = ["embedder", "reranker", "decider"]
+lanes = ["gemma2-embed"]
+
+[lane_knobs.gemma2-embed]
+# Same as orin-embed: MEASURED 4.69 GiB resident.
+mem_limit = "6g"
+tested_on = "jetson-agx-orin 2026-10-07"
+
+[decider_domains.general]
+backend = "vllm-systemone"
+image = "vllm/vllm-openai@sha256:5a518e6015c5a32d379bb63d1c6ec8786ff9f540199c9da49ef7660ec0ffc2cc"
+model = "nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16"
+revision = "cb83b363e8cbef0b2345a5f656eee0c5fc820146"
+served_aliases = "clef"
+dtype = "bfloat16"
+mem_limit = "32g"
+gpu_mem_util = "0.38"
+max_model_len = "16385"

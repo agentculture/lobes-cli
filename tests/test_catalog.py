@@ -1043,12 +1043,13 @@ def test_serves_with_vllm_unchanged_for_every_current_catalog_entry() -> None:
         "Cloudflare/clef",  # decider sidecar (odm-t22)
         "culture-dev/clef-27b-GPTQ-W4A16-g64",  # decider sidecar (odm-t22)
         "culture-dev/clef-27b-NVFP4",  # decider sidecar (odm-t22)
+        "nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16",  # vllm-decision (2026-12-17)
     }
     vllm_ids = {m.id for m in SUPPORTED_MODELS if serves_with_vllm(m)}
     assert _GGUF_ID not in vllm_ids
     assert _RADIXARK_TARGET_ID not in vllm_ids
     assert _RADIXARK_DRAFTER_ID not in vllm_ids
-    assert len(vllm_ids) == len(SUPPORTED_MODELS) - 9
+    assert len(vllm_ids) == len(SUPPORTED_MODELS) - 10
 
 
 def test_exactly_one_llama_cpp_gear_and_it_is_the_gguf_cortex() -> None:

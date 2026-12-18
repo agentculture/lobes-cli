@@ -36,6 +36,8 @@ from lobes.profiles.shape_render import (
 )
 from lobes.profiles.shapes import (
     DECIDER_BACKENDS,
+    DECIDER_NATIVE_BACKENDS,
+    DECIDER_SIDECAR_BACKENDS,
     DEFAULT_HOSTED_ROLES,
     OPT_IN_CORE_ROLES,
     Shape,
@@ -95,14 +97,17 @@ def test_decider_is_an_opt_in_core_role_on_every_render_table() -> None:
 
 
 def test_decider_backends_mirror_the_sidecar() -> None:
-    assert DECIDER_BACKENDS == decider_server.BACKENDS
+    # The sidecar's backends, plus the native ones that run no sidecar at all.
+    assert DECIDER_SIDECAR_BACKENDS == decider_server.BACKENDS
+    assert DECIDER_BACKENDS == DECIDER_SIDECAR_BACKENDS + DECIDER_NATIVE_BACKENDS
+    assert not set(DECIDER_NATIVE_BACKENDS) & set(decider_server.BACKENDS)
 
 
 # --- machine-as-brain / non-hosting shapes render nothing ---------------------
 
 
 #: The built-in shapes that host the decider (t9). Every other one renders nothing.
-DECIDER_HOSTING_SHAPES = ("orin-decider",)
+DECIDER_HOSTING_SHAPES = ("orin-decider", "orin-decider-nemotron")
 
 
 @pytest.mark.parametrize("card", builtin_names())

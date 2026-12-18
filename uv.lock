@@ -520,7 +520,7 @@ wheels = [
 
 [[package]]
 name = "lobes-cli"
-version = "0.101.1"
+version = "0.102.0"
 source = { editable = "." }
 
 [package.optional-dependencies]

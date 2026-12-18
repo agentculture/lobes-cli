@@ -89,6 +89,7 @@ from lobes.profiles.schema import (
 from lobes.profiles.shapes import (
     AUDIO_ROLES,
     DECIDER_DEFAULT_DOMAIN,
+    DECIDER_NATIVE_BACKENDS,
     DECIDER_ROLE,
     OPT_IN_CORE_ROLES,
     OPT_IN_ROLES,
@@ -290,6 +291,17 @@ def _decider_checkpoint(spec: Mapping[str, str]) -> str:
     return f"{spec['model']}@{spec['revision']}" if spec.get("revision") else spec["model"]
 
 
+def _decider_served_context(spec: Mapping[str, str]) -> int:
+    """The input window a caller may actually send to one domain.
+
+    A native vLLM decision engine reserves one token for the readout
+    (``max_model_len - 1`` input tokens per read), so its advert is one less than
+    the engine flag; a sidecar's ``max_model_len`` is already the input window.
+    """
+    window = int(spec["max_model_len"])
+    return window - 1 if spec["backend"] in DECIDER_NATIVE_BACKENDS else window
+
+
 def decider_domains_env(shape: Shape, profile: Profile) -> dict[str, str]:
     """``DECIDER_DOMAINS`` (``general=http://decider-general:8000,...``),
     ``DECIDER_DOMAIN_MODELS`` (``general=<model[@revision]>,...``) and — only
@@ -304,7 +316,7 @@ def decider_domains_env(shape: Shape, profile: Profile) -> dict[str, str]:
     )
     env = {DECIDER_DOMAINS_KEY: value, DECIDER_DOMAIN_MODELS_KEY: models}
     contexts = ",".join(
-        f"{domain}={shape.decider_domains[domain]['max_model_len']}"
+        f"{domain}={_decider_served_context(shape.decider_domains[domain])}"
         for domain in domains
         if "max_model_len" in shape.decider_domains[domain]
     )
@@ -335,7 +347,106 @@ def _decider_gpu_lines(gpu_access: str) -> list[str]:
     ]
 
 
+def _boot_hold_env(service: str) -> list[str]:
+    """Lane-safety boot hold (mg-logwrap): a decider service has no env_file, so
+    the knobs are passed through explicitly."""
+    return [
+        "MG_LOG_DIR=/logs/model-gear",
+        f"MG_LOG_NAME={service}",
+        "LOBES_BOOT_DELAY_S=${LOBES_BOOT_DELAY_S:-120}",
+        "LOBES_BOOT_ORDER=${LOBES_BOOT_ORDER:-}",
+        "LOBES_BOOT_STAGGER_S=${LOBES_BOOT_STAGGER_S:-20}",
+    ]
+
+
+def _decider_healthcheck_lines(spec: Mapping[str, str]) -> list[str]:
+    return [
+        "    expose:",
+        f'      - "{DECIDER_PORT}"',
+        "    healthcheck:",
+        f'      test: ["CMD", "curl", "-f", "http://localhost:{DECIDER_PORT}/health"]',
+        "      interval: 30s",
+        "      timeout: 10s",
+        "      retries: 5",
+        f"      start_period: {spec.get('start_period', DECIDER_DEFAULT_START_PERIOD)}",
+    ]
+
+
+def native_decider_command(spec: Mapping[str, str]) -> list[str]:
+    """The ``vllm serve`` argv for a ``vllm-systemone`` domain (the engine's own
+    POST /v1/systemone; no lobes sidecar).
+
+    The checkpoint id is the FIRST served name, so every reply names the real
+    model; ``served_aliases`` are extra names the engine also accepts (callers
+    that hard-code ``"model": "clef"``). vLLM reserves one token for the decision
+    readout, so ``max_model_len`` is also the batched-token budget: one read must
+    fit in one scheduling step (docs/evidence/2026-12-17-spike-nemotron-decision-8b-orin.txt).
+    """
+    argv = ["vllm", "serve", spec["model"]]
+    if "revision" in spec:
+        argv += ["--revision", spec["revision"]]
+    names = [spec["model"], *filter(None, spec.get("served_aliases", "").split(","))]
+    # All interfaces INSIDE the container: the gateway dials it over the compose
+    # network. No host port is published (`expose` only), the same as every lane.
+    in_container_any = "0.0.0.0"  # nosec B104
+    argv += ["--served-model-name", *names, "--host", in_container_any]
+    argv += ["--port", str(DECIDER_PORT)]
+    if "dtype" in spec:
+        argv += ["--dtype", spec["dtype"]]
+    if "max_model_len" in spec:
+        argv += ["--max-model-len", spec["max_model_len"]]
+        argv += ["--max-num-batched-tokens", spec["max_model_len"]]
+    if "gpu_mem_util" in spec:
+        argv += ["--gpu-memory-utilization", spec["gpu_mem_util"]]
+    if "kv_cache_memory_bytes" in spec:
+        argv += ["--kv-cache-memory-bytes", spec["kv_cache_memory_bytes"]]
+    return argv
+
+
+def _native_decider_service_lines(
+    domain: str, spec: Mapping[str, str], gpu_access: str
+) -> list[str]:
+    """One ``vllm-systemone`` domain: the pinned engine image, run directly."""
+    service = decider_service(domain)
+    environment = [
+        "HF_HOME=/root/.cache/huggingface",
+        "HF_TOKEN=${HF_TOKEN:-}",
+        "HF_HUB_DISABLE_XET=1",
+        "NVIDIA_VISIBLE_DEVICES=all",
+        "NVIDIA_DISABLE_REQUIRE=1",
+        *_boot_hold_env(service),
+        "VLLM_CACHE_ROOT=${LOBES_VLLM_CACHE_ROOT:-/cache/vllm}",
+        "FLASHINFER_WORKSPACE_BASE=${LOBES_FLASHINFER_WORKSPACE_BASE:-/cache/flashinfer}",
+    ]
+    lines = [
+        f"  {service}:",
+        f"    image: {spec['image']}",
+        f"    container_name: model-gear-{service}",
+        f'    profiles: ["{OPT_IN_CORE_COMPOSE_PROFILE[DECIDER_ROLE]}"]',
+        "    restart: unless-stopped",
+        f'    mem_limit: "{spec["mem_limit"]}"',
+        *_decider_gpu_lines(gpu_access),
+        "    ipc: host",
+        "    environment:",
+    ]
+    lines += [f'      - "{entry}"' for entry in environment]
+    lines += [
+        "    volumes:",
+        "      - ${HF_CACHE:-${HOME:-/root}/.cache/huggingface}:/root/.cache/huggingface",
+        "      - ${MODEL_GEAR_LOG_DIR:-./logs}:/logs/model-gear",
+        "      - ./mg-logwrap.sh:/usr/local/bin/mg-logwrap:ro",
+        f"      - ${{LOBES_COMPILE_CACHE_DIR:-./compile-cache}}/{service}:/cache/vllm",
+        f"      - ${{LOBES_COMPILE_CACHE_DIR:-./compile-cache}}/{service}-flashinfer"
+        ":/cache/flashinfer",
+        '    entrypoint: ["bash", "/usr/local/bin/mg-logwrap"]',
+        "    command: [" + ", ".join(f'"{a}"' for a in native_decider_command(spec)) + "]",
+    ]
+    return lines + _decider_healthcheck_lines(spec)
+
+
 def _decider_service_lines(domain: str, spec: Mapping[str, str], gpu_access: str) -> list[str]:
+    if spec["backend"] in DECIDER_NATIVE_BACKENDS:
+        return _native_decider_service_lines(domain, spec, gpu_access)
     service = decider_service(domain)
     environment = [
         f"DECIDER_BACKEND={spec['backend']}",
@@ -359,13 +470,7 @@ def _decider_service_lines(domain: str, spec: Mapping[str, str], gpu_access: str
         "HF_HUB_DISABLE_XET=1",
         "NVIDIA_VISIBLE_DEVICES=all",
         "NVIDIA_DISABLE_REQUIRE=1",
-        # Lane-safety boot hold (mg-logwrap): the sidecar has no env_file, so the
-        # knobs are passed through explicitly.
-        "MG_LOG_DIR=/logs/model-gear",
-        f"MG_LOG_NAME={service}",
-        "LOBES_BOOT_DELAY_S=${LOBES_BOOT_DELAY_S:-120}",
-        "LOBES_BOOT_ORDER=${LOBES_BOOT_ORDER:-}",
-        "LOBES_BOOT_STAGGER_S=${LOBES_BOOT_STAGGER_S:-20}",
+        *_boot_hold_env(service),
     ]
     runs_vllm = spec["backend"] == "clef-vllm"
     if runs_vllm:
@@ -410,16 +515,8 @@ def _decider_service_lines(domain: str, spec: Mapping[str, str], gpu_access: str
         '    entrypoint: ["bash", "/usr/local/bin/mg-logwrap"]',
         # The image ENTRYPOINT (Dockerfile.decider / .decider-vllm), respelled.
         '    command: ["python3", "-m", "lobes.decider_sidecar.server"]',
-        "    expose:",
-        f'      - "{DECIDER_PORT}"',
-        "    healthcheck:",
-        f'      test: ["CMD", "curl", "-f", "http://localhost:{DECIDER_PORT}/health"]',
-        "      interval: 30s",
-        "      timeout: 10s",
-        "      retries: 5",
-        f"      start_period: {spec.get('start_period', DECIDER_DEFAULT_START_PERIOD)}",
     ]
-    return lines
+    return lines + _decider_healthcheck_lines(spec)
 
 
 def decider_compose_lines(shape: Shape, profile: Profile) -> list[str]:
@@ -444,6 +541,11 @@ def decider_compose_lines(shape: Shape, profile: Profile) -> list[str]:
         lines.append(
             f"  # clef-vllm domains build from {DECIDER_DOCKERFILES['clef-vllm']} instead."
         )
+    if any(spec["backend"] in DECIDER_NATIVE_BACKENDS for spec in shape.decider_domains.values()):
+        lines.append(
+            "  # vllm-systemone domains run their pinned engine image directly: the engine"
+        )
+        lines.append("  # serves POST /v1/systemone itself, so no sidecar is built.")
     for domain in domains:
         lines += _decider_service_lines(domain, shape.decider_domains[domain], profile.gpu_access)
     return lines
