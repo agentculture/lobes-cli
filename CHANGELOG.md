@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.101.1] - 2026-12-18
+
+### Added
+
+- Evidence: `docs/evidence/2026-12-17-spike-nemotron-decision-8b-orin.txt`. NVIDIA's Nemotron Decision-8B (BF16) serves on the Jetson AGX Orin from NVIDIA's own vLLM image with `--gpu-memory-utilization 0.38`. On Clef's 418-question probe set, zero-shot: top-1 0.9043 vs Clef W4A16 0.9354, Brier 0.158 vs 0.096, 2.4x faster on short single-question requests (209 vs 504 ms median), slower on long multi-question ones, peak 22.2 GiB.
+- Evidence: `docs/evidence/2026-12-17-live-nemotron-decision-8b-orin.txt`. Decision-8B serving `decider:general` in place of Clef, plus an A/B on the callers' own cases. On irc-lens guest lines it scores 44/48 against Clef's 44/48, with no false blocks. On threat windows it scores 27/31 against 25/31, but misses all four mail-abuse windows and never answers "unclear". On session `/assess`-style decisions it matches the operator's judgment on 15/17 against 13/17. The substitution is hand-run: the deployment and the gateway's `/capabilities` still name Clef, and the transcript records the rollback. It also records drift found in review and closed on 2026-12-18: the hand-run container had published host port 18108, which answered unauthenticated tailnet requests outside the gateway; it was recreated without the port.
+
 ## [0.101.0] - 2026-12-16
 
 ### Added
