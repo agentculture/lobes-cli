@@ -99,6 +99,10 @@ The verdicts come from `RULES` in `lobes/decider_calibration.py`:
 - **R2** decides which domains get their own temperature.
 - **R3** decides whether to adopt an abstention threshold.
 - **R4** checks whether that closes the callers' wrong answers.
+- **The live gate** decides whether anything reaches a live lane. G1: the
+  single temperature a live request would get must pass R1's test on every
+  caller set. G2: the threshold may withhold at most 10% of any caller set's
+  correct answers. With no caller cases, nothing goes live.
 
 Change a rule only in a commit of its own, made before the run it will judge,
 with the reason in the message. A test pins the values, so a change is always
@@ -114,8 +118,11 @@ Result on 2026-12-18, for the NVFP4 lane:
   the global temperature makes them worse.
 - **On the callers' cases:** the threshold withholds 20 of 27 correct threat
   windows to catch 1 of 4 mail-abuse windows.
-- **Outcome:** nothing is applied to the live lane. The callers' gaps need
-  training (step 3).
+- **Live gate:** the temperature raises every caller set's ECE (G1 fails on
+  all three) and the threshold fails G2 on two of them, so nothing goes live.
+  The gate was added after this run's results, so the next run is the first
+  it judges without hindsight.
+- **Outcome:** the callers' gaps need training (step 3).
 
 Record: `docs/evidence/2026-12-18-calibration-nemotron-decision-8b-nvfp4.txt`,
 with the full report beside it.

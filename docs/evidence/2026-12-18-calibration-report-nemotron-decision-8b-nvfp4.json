@@ -7,7 +7,8 @@
   "domain_min_nll_gain": 0.05,
   "abstain_target_accuracy": 0.95,
   "abstain_min_eval_accuracy": 0.93,
-  "abstain_min_eval_coverage": 0.6
+  "abstain_min_eval_coverage": 0.6,
+  "live_max_right_withheld": 0.1
  },
  "fit_questions": 678,
  "eval_questions": 418,
@@ -278,6 +279,7 @@
    "wrong": 4,
    "wrong_abstained": 1,
    "right_abstained": 20,
+   "right": 27,
    "verdict": "partly closed by abstention; the rest needs training (step 3)",
    "wrong_answers": [
     {
@@ -315,6 +317,7 @@
    "wrong": 4,
    "wrong_abstained": 2,
    "right_abstained": 3,
+   "right": 44,
    "verdict": "partly closed by abstention; the rest needs training (step 3)",
    "wrong_answers": [
     {
@@ -352,6 +355,7 @@
    "wrong": 2,
    "wrong_abstained": 2,
    "right_abstained": 5,
+   "right": 15,
    "verdict": "closed by abstention",
    "wrong_answers": [
     {
@@ -370,5 +374,78 @@
     }
    ]
   }
+ },
+ "live": {
+  "temperature": 1.8047,
+  "temperature_live": false,
+  "temperature_by_case": {
+   "irc-windows": {
+    "as_served": {
+     "questions": 31,
+     "accuracy": 0.871,
+     "nll": 0.7414,
+     "brier": 0.2918,
+     "ece": 0.198
+    },
+    "with_temperature": {
+     "questions": 31,
+     "accuracy": 0.871,
+     "nll": 0.6435,
+     "brier": 0.3346,
+     "ece": 0.292
+    },
+    "passes": false
+   },
+   "irc-lines": {
+    "as_served": {
+     "questions": 48,
+     "accuracy": 0.9167,
+     "nll": 0.2159,
+     "brier": 0.1229,
+     "ece": 0.0532
+    },
+    "with_temperature": {
+     "questions": 48,
+     "accuracy": 0.9167,
+     "nll": 0.2115,
+     "brier": 0.1186,
+     "ece": 0.0797
+    },
+    "passes": false
+   },
+   "session": {
+    "as_served": {
+     "questions": 17,
+     "accuracy": 0.8824,
+     "nll": 0.4013,
+     "brier": 0.2038,
+     "ece": 0.0492
+    },
+    "with_temperature": {
+     "questions": 17,
+     "accuracy": 0.8824,
+     "nll": 0.4158,
+     "brier": 0.2146,
+     "ece": 0.1024
+    },
+    "passes": false
+   }
+  },
+  "threshold_live": false,
+  "threshold_by_case": {
+   "irc-windows": {
+    "right_withheld_share": 0.7407,
+    "passes": false
+   },
+   "irc-lines": {
+    "right_withheld_share": 0.0682,
+    "passes": true
+   },
+   "session": {
+    "right_withheld_share": 0.3333,
+    "passes": false
+   }
+  },
+  "verdict": "temperature t=1.8047 stays off; threshold stays off"
  }
 }
