@@ -12,12 +12,13 @@ dec8b          vllm/vllm-openai@sha256:8e173ec0... (vllm 0.35.0rc1.dev724) servi
                reply names itself "model":"nemotron-decision-8b", so the substitution is visible to callers)
                --dtype bfloat16 --max-model-len 16385 --max-num-batched-tokens 16385 --gpu-memory-utilization 0.38
                network lobes_default, -p 18108:8000, -m 32g; resident 15.3 GiB at idle
+               (the -p was DRIFT, closed 2026-12-18: see "host port 18108" below)
 dec8b-capture  stdlib capture proxy (python3 in lobes-gateway:latest sha256:2850d3cc82ee...), network alias
                decider-general on lobes_default. It forwards everything to dec8b:8000 unchanged and appends
                each POST /v1/systemone (request, reply, status, ms) to ~/dec8b/live/capture.jsonl on the Orin.
                That file holds full request bodies; see "open".
 model-gear-decider-general (Clef W4A16)  STOPPED 19:16:49Z, container and image intact.
-Both new containers have restart=unless-stopped (set 19:2xZ), so a reboot keeps Decision-8B serving.
+Both new containers have restart=unless-stopped (set 19:21:53Z), so a reboot keeps Decision-8B serving.
 
 CAPTURE ENDED, 20:16Z (operator-approved): the watch ran to 19:47Z and caught ZERO organic requests (all
 109 captured lines were this operator's test calls). dec8b-capture was stopped and removed. dec8b was
@@ -26,6 +27,20 @@ model reload, ~6 s gap). Gateway -> decider-general /health 200; a gateway reque
 "model":"nemotron-decision-8b". capture.jsonl and the Orin copies of the irc-lens sets were deleted. No
 request text is kept anywhere. dec8b keeps restart=unless-stopped.
 ROLLBACK (current): docker stop dec8b && docker start model-gear-decider-general (~5 min to healthy).
+
+HOST PORT 18108 — OPEN DRIFT FOUND IN REVIEW, CLOSED 2026-12-18 05:09:49Z:
+dec8b was started with -p 18108:8000 for the spike's direct probes, and the port stayed published on
+0.0.0.0 and [::] after it took over decider:general. The engine has no auth, so anyone on the tailnet
+could reach it without the gateway's bearer: on 2026-12-17 a POST to http://100.81.137.121:18108/v1/systemone
+with no key answered HTTP 200. Clef's lane, which it replaced, is expose-only.
+Fix: dec8b was recreated with the SAME image, weights, flags, env, volumes, 32g, restart policy and
+network alias, minus -p. Pre-flight 05:06:30Z: no decider traffic in the last 15 min, no OpenCode
+process on the Orin. Stopped and removed ~05:06:40Z, started 05:06:44Z, "Application startup complete"
+05:09:49Z (~3 min decider outage, warm compile cache), restarts 0.
+After: PortBindings {}; nothing listening on :18108; POST to 100.81.137.121:18108 -> connection refused
+(curl exit 7); /health over lobes_default 200; gateway POST /v1/systemone with no bearer -> 401; with the
+bearer, X-Lobes-Model: decider:general, "model":"clef" -> HTTP 200 in 1.56 s,
+"model":"nemotron-decision-8b", one noul answer (p(yes)=0.993 on a prompt-injection state).
 
 == window ==
 19:16:36  pre-flight: no foreign docker events in 30 min. The 109 systemone calls in the last 30 min were all
