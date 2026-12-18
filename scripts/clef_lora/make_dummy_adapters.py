@@ -2,7 +2,9 @@
 zero:  B = 0, so the adapter is an exact no-op (must reproduce the base model).
 noise: small random A and B (negative control: probabilities must move)."""
 
-import json, os, sys
+import json
+import os
+import sys
 import torch
 from safetensors.torch import save_file
 
@@ -19,9 +21,9 @@ shapes = {
 g = torch.Generator().manual_seed(20261218)
 for name in ("zero", "noise"):
     t = {}
-    for l in range(L):
+    for layer in range(L):
         for mod, (fin, fout) in shapes.items():
-            k = f"base_model.model.model.layers.{l}.{mod}"
+            k = f"base_model.model.model.layers.{layer}.{mod}"
             t[f"{k}.lora_A.weight"] = (torch.randn(R, fin, generator=g) / fin**0.5).to(
                 torch.bfloat16
             )
