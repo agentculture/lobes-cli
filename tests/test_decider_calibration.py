@@ -153,6 +153,15 @@ def test_cases_report_confident_wrong_answers_as_needing_training() -> None:
     assert case["wrong"] == 4
     assert case["wrong_abstained"] == 0
     assert case["verdict"].startswith("not closed")
+    assert case["right_abstained"] == 0
+
+
+def test_a_perfect_domain_fits_at_the_bound_and_is_flagged() -> None:
+    sure = [Question(f"s{i}", "sure", {"a": 0.9, "b": 0.1}, "a") for i in range(40)]
+    report = decide(
+        _synthetic(2000, 1.0, seed=12) + sure, _synthetic(800, 1.0, seed=13) + sure[:25]
+    )
+    assert report["domains"]["sure"]["fit_at_bound"]
 
 
 def test_rules_are_the_pre_registered_values() -> None:

@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.104.0] - 2026-12-18
+
+### Added
+
+- `lobes/decider_calibration.py`: temperature scaling for decider probabilities with pre-registered decision rules (`RULES`, pinned by a test). R1 decides on a global temperature, R2 on per-domain ones, R3 on an abstention threshold, and R4 on whether that closes the callers' wrong answers. Stdlib only.
+- `scripts/clef_eval/calibrate.py` (fit on one labelled run, judge on a disjoint one, score caller cases), `ab_report.py` (Brier, ECE, paired latency), `score_cases.py` (caller cases A vs B) and `irc_lens_sets.py` (irc-lens's own case sets, paths as arguments).
+- `docs/decider-calibration.md`: the repeatable runbook for an A/B, an acceptance with caller cases, and a calibration.
+- Evidence: `docs/evidence/2026-12-18-calibration-nemotron-decision-8b-nvfp4.txt` plus the full JSON report. On the probe set the rules adopt t=1.80 (ECE 0.070 -> 0.018) and own temperatures for arc_challenge, incident and snli. But the ops domains callers send are near-calibrated (incident t=1.14), and the abstention threshold withholds 20 of 27 correct irc-lens threat windows to catch 1 of 4 mail-abuse windows. Nothing is applied to the live lane; the callers' gaps need training.
+
 ## [0.103.0] - 2026-12-18
 
 ### Added

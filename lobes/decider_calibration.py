@@ -178,6 +178,11 @@ def fit_temperature(qs: Iterable[Question]) -> float:
     return round(1.0 / math.exp((a + b) / 2), 4)
 
 
+def fit_at_bound(t: float) -> bool:
+    """True when a fitted temperature sits at the edge of the search range."""
+    return t <= round(1 / _BETA_HI, 4) * 1.01 or t >= round(1 / _BETA_LO, 4) * 0.99
+
+
 def metrics(qs: Iterable[Question], t: float = 1.0) -> dict[str, float]:
     qs = list(qs)
     return {
@@ -260,6 +265,9 @@ def decide(
         if len(f_qs) >= rules["domain_min_fit_questions"]:
             t_dom = fit_temperature(f_qs)
             entry["fitted_temperature"] = t_dom
+            # A fit pinned to the search range (e.g. a domain the fit run got
+            # 100% right) is degenerate; R2 still judges it on the eval run.
+            entry["fit_at_bound"] = fit_at_bound(t_dom)
         if e_qs:
             entry["eval_uncalibrated"] = metrics(e_qs, 1.0)
             entry["eval_default"] = metrics(e_qs, t_default)
@@ -295,8 +303,11 @@ def decide(
     case_reports: dict[str, dict] = {}
     for name, qs in (cases or {}).items():
         wrong = []
+        right_abstained = 0
         for q in tempered(qs):
             top = top_option(q.probs)
+            if top == q.gold and r3 and tau is not None and q.probs[top] < tau:
+                right_abstained += 1  # the cost: a correct answer withheld
             if top != q.gold:
                 conf = q.probs[top]
                 wrong.append(
@@ -321,6 +332,7 @@ def decide(
             "questions": len(qs),
             "wrong": len(wrong),
             "wrong_abstained": caught,
+            "right_abstained": right_abstained,
             "verdict": verdict,
             "wrong_answers": wrong,
         }
