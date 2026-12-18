@@ -158,8 +158,12 @@ Text, prompted text, image, audio, text+image and video each returned a finite
 
 As served ([head-to-head](evidence/2026-10-07-h2h-code-retrieval-orin.txt),
 [acceptance](evidence/2026-10-07-accept-orin-embed.txt)): **4.69 GiB** resident
-with all four modalities (`mem_limit` 6g; 1.99 GiB at rest in the acceptance
-sample), restarts 0.
+with all four modalities (1.99 GiB at rest in the acceptance sample), restarts 0.
+The original `mem_limit` of 6g proved too tight in service: on a Jetson the GPU
+allocations count against the container's cgroup, and the lane's CUDA cache grows
+with video and audio requests. The Orin has run it at **8g** since 2026-10-09; on
+2026-12-18, after 46 days up, the cgroup read 8.03 GB (peak 8.09 GB, only 1.69 GB
+of it host memory) with 0 OOM events. The shapes render 8g.
 
 Code retrieval, nDCG@10 (corpus of 1,724 function/class chunks; 48 `nl_to_code`
 and 24 `issue_to_source` labelled queries):

@@ -13,6 +13,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - A decider-hosting shape renders `DECIDER_SERVED_NAME`: the `general` domain's model, else the first domain's. Without it the role-level `decider` entry in `/capabilities` fell back to the catalog's decider, so the Orin advertised Clef at the role level while serving Nemotron Decision-8B. The key is in the deployment lock's allowlist too.
+- The `gemma2-embed` lane's `mem_limit` is 8g, not 6g, in `orin-embed`, `orin-decider` and `orin-decider-nemotron` and in the compose default. 6g came from its first-boot measurement (4.69 GiB). In service the lane's GPU allocations, which a Jetson charges to the container's cgroup, grow past that: the Orin has run it at 8g by hand since 2026-10-09, before any decider shared the box, and on 2026-12-18 it read 8.03 GB (peak 8.09 GB) with 0 OOM events. Rendering any of these shapes no longer lowers the live limit. This is unrelated to the decider.
 
 ## [0.102.0] - 2026-12-18
 

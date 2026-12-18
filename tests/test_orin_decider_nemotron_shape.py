@@ -165,9 +165,10 @@ def test_the_served_name_follows_general_else_the_first_domain() -> None:
 
     profile = resolve_profile("orin")
     clef = decider_domains_env(resolve_shape("orin-decider"), profile)
-    assert clef["DECIDER_SERVED_NAME"] == resolve_shape("orin-decider").decider_domains[
-        "general"
-    ]["model"]
+    assert (
+        clef["DECIDER_SERVED_NAME"]
+        == resolve_shape("orin-decider").decider_domains["general"]["model"]
+    )
     shape = Shape.from_dict(
         "x",
         {

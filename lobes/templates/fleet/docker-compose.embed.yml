@@ -41,7 +41,7 @@ services:
     profiles: ["gemma2-embed"]
     restart: unless-stopped
     # Cap from the measured 4.03 GiB RSS max, with headroom.
-    mem_limit: ${GEMMA2_EMBED_MEM_LIMIT:-6g}
+    mem_limit: ${GEMMA2_EMBED_MEM_LIMIT:-8g}
     runtime: nvidia
     ipc: host
     environment:

@@ -54,7 +54,12 @@ lanes = ["gemma2-embed"]
 #   NEMOTRON_EMBED_MEM_LIMIT=26g      NEMOTRON_EMBED_BASE_URL=http://embed-nemotron-embed:8000
 
 [lane_knobs.gemma2-embed]
-# MEASURED: 4.69 GiB resident serving all four modalities (cap from the 4.03 GiB
-# spike peak plus headroom).
-mem_limit = "6g"
-tested_on = "jetson-agx-orin 2026-10-07"
+# MEASURED: 4.69 GiB resident at first boot serving all four modalities (2026-10-07;
+# the original 6g cap was the 4.03 GiB spike peak plus headroom). That was too
+# tight: on a Jetson, GPU allocations count against the container's cgroup, and
+# the CUDA caching allocator keeps what video/audio requests grow it to. The Orin
+# was raised to 8g by hand on 2026-10-09, before any decider co-resided, and on
+# 2026-12-18, after 46 days up, the cgroup read 8.03 GB current / 8.09 GB peak
+# (only 1.69 GB of it host anon memory), 0 OOM events. 6g would be OOM-killed.
+mem_limit = "8g"
+tested_on = "jetson-agx-orin 2026-12-18"

@@ -19,7 +19,11 @@ docker-compose.shape.yml, plus a new unused Dockerfile.vllm-bolt.
   DECIDER_DOMAIN_CONTEXTS    general=16384 (unchanged: 16385 - 1)
   LOBES_BOOT_STAGGER_S=20, LOBES_SHAPE=orin-decider-nemotron   (appended)
   GEMMA2_EMBED_MEM_LIMIT     the render wrote 6g; set BACK to 8g by hand, the value the running
-                             gemma2-embed container has (operator drift, kept; not recreated).
+                             gemma2-embed container has (not recreated). 8g had been the Orin's
+                             value since 2026-10-09, before the decider arrived; the lane's cgroup
+                             read 8.03 GB current / 8.09 GB peak (1.69 GB anon, the rest GPU
+                             allocations), 0 OOM events. This PR makes the shapes render 8g, so
+                             this is no longer drift.
 docker-compose.shape.yml: decider-general now `image: vllm/vllm-openai@sha256:5a518e60...` with the
 rendered `vllm serve` command (--revision cb83b363, --served-model-name <id> clef, --dtype bfloat16,
 --max-model-len 16385, --max-num-batched-tokens 16385, --gpu-memory-utilization 0.38), the mg-logwrap

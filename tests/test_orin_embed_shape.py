@@ -58,8 +58,8 @@ def test_measured_budgets_and_nemotron_is_documented_opt_in() -> None:
     """
     shape = resolve_shape(_SHAPE)
     assert dict(shape.lane_knobs["gemma2-embed"]) == {
-        "mem_limit": "6g",
-        "tested_on": "jetson-agx-orin 2026-10-07",
+        "mem_limit": "8g",
+        "tested_on": "jetson-agx-orin 2026-12-18",
     }
     text = files("lobes.profiles.builtin_shapes").joinpath("orin-embed.toml").read_text("utf-8")
     assert "DECLARED — to be measured" not in text
@@ -79,11 +79,11 @@ def test_render_enables_hosted_lanes_and_wires_only_them(card: str) -> None:
     for lane in _HOSTED:
         assert lane in profiles
         assert env[_key(lane, "BASE_URL")] == f"http://embed-{lane}:8000"
-        assert env[_key(lane, "TESTED_ON")] == "jetson-agx-orin 2026-10-07"
+        assert env[_key(lane, "TESTED_ON")] == "jetson-agx-orin 2026-12-18"
     for lane in _NOT_HOSTED:
         assert lane not in profiles
         assert _key(lane, "BASE_URL") not in env
-    assert env["GEMMA2_EMBED_MEM_LIMIT"] == "6g"
+    assert env["GEMMA2_EMBED_MEM_LIMIT"] == "8g"
     assert not any(k.startswith(("QWEN3VL_", "NEMOTRON_", "NOMIC_")) for k in env)
     assert "GEMMA2_EMBED_GPU_MEM_UTIL" not in env  # the sidecar has no vLLM util
 
