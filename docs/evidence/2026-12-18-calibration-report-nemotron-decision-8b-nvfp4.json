@@ -1,0 +1,451 @@
+{
+ "rules": {
+  "global_min_nll_gain": 0.02,
+  "global_max_brier_rise": 0.001,
+  "domain_min_fit_questions": 30,
+  "domain_min_eval_questions": 20,
+  "domain_min_nll_gain": 0.05,
+  "abstain_target_accuracy": 0.95,
+  "abstain_min_eval_accuracy": 0.93,
+  "abstain_min_eval_coverage": 0.6,
+  "live_max_right_withheld": 0.1
+ },
+ "fit_questions": 678,
+ "eval_questions": 418,
+ "global": {
+  "fitted_temperature": 1.8047,
+  "eval_uncalibrated": {
+   "questions": 418,
+   "accuracy": 0.9019,
+   "nll": 0.3607,
+   "brier": 0.1576,
+   "ece": 0.0696
+  },
+  "eval_calibrated": {
+   "questions": 418,
+   "accuracy": 0.9019,
+   "nll": 0.288,
+   "brier": 0.1473,
+   "ece": 0.0175
+  },
+  "adopted": true,
+  "verdict": "adopt t=1.8047"
+ },
+ "domains": {
+  "arc_challenge": {
+   "fit_questions": 70,
+   "eval_questions": 40,
+   "fitted_temperature": 1.425,
+   "fit_at_bound": false,
+   "eval_uncalibrated": {
+    "questions": 40,
+    "accuracy": 0.975,
+    "nll": 0.121,
+    "brier": 0.0505,
+    "ece": 0.0258
+   },
+   "eval_default": {
+    "questions": 40,
+    "accuracy": 0.975,
+    "nll": 0.1189,
+    "brier": 0.0511,
+    "ece": 0.0281
+   },
+   "eval_own": {
+    "questions": 40,
+    "accuracy": 0.975,
+    "nll": 0.1051,
+    "brier": 0.0502,
+    "ece": 0.0195
+   },
+   "adopted_temperature": 1.425,
+   "verdict": "own temperature"
+  },
+  "banking77": {
+   "fit_questions": 80,
+   "eval_questions": 40,
+   "fitted_temperature": 0.02,
+   "fit_at_bound": true,
+   "eval_uncalibrated": {
+    "questions": 40,
+    "accuracy": 0.975,
+    "nll": 0.1449,
+    "brier": 0.0511,
+    "ece": 0.0283
+   },
+   "eval_default": {
+    "questions": 40,
+    "accuracy": 0.975,
+    "nll": 0.1254,
+    "brier": 0.0506,
+    "ece": 0.021
+   },
+   "eval_own": {
+    "questions": 40,
+    "accuracy": 0.975,
+    "nll": 0.6908,
+    "brier": 0.05,
+    "ece": 0.025
+   },
+   "adopted_temperature": 1.8047,
+   "verdict": "default temperature"
+  },
+  "boolq": {
+   "fit_questions": 90,
+   "eval_questions": 50,
+   "fitted_temperature": 1.9916,
+   "fit_at_bound": false,
+   "eval_uncalibrated": {
+    "questions": 50,
+    "accuracy": 0.86,
+    "nll": 0.3752,
+    "brier": 0.1994,
+    "ece": 0.0974
+   },
+   "eval_default": {
+    "questions": 50,
+    "accuracy": 0.86,
+    "nll": 0.2817,
+    "brier": 0.1772,
+    "ece": 0.072
+   },
+   "eval_own": {
+    "questions": 50,
+    "accuracy": 0.86,
+    "nll": 0.278,
+    "brier": 0.1746,
+    "ece": 0.0813
+   },
+   "adopted_temperature": 1.8047,
+   "verdict": "default temperature"
+  },
+  "commonsense_qa": {
+   "fit_questions": 70,
+   "eval_questions": 40,
+   "fitted_temperature": 1.8501,
+   "fit_at_bound": false,
+   "eval_uncalibrated": {
+    "questions": 40,
+    "accuracy": 0.9,
+    "nll": 0.2099,
+    "brier": 0.1249,
+    "ece": 0.0774
+   },
+   "eval_default": {
+    "questions": 40,
+    "accuracy": 0.9,
+    "nll": 0.2467,
+    "brier": 0.127,
+    "ece": 0.0737
+   },
+   "eval_own": {
+    "questions": 40,
+    "accuracy": 0.9,
+    "nll": 0.2518,
+    "brier": 0.1282,
+    "ece": 0.079
+   },
+   "adopted_temperature": 1.8047,
+   "verdict": "default temperature"
+  },
+  "go_emotions": {
+   "fit_questions": 50,
+   "eval_questions": 30,
+   "fitted_temperature": 2.3347,
+   "fit_at_bound": false,
+   "eval_uncalibrated": {
+    "questions": 30,
+    "accuracy": 0.6667,
+    "nll": 1.1614,
+    "brier": 0.5081,
+    "ece": 0.2966
+   },
+   "eval_default": {
+    "questions": 30,
+    "accuracy": 0.6667,
+    "nll": 0.8793,
+    "brier": 0.4628,
+    "ece": 0.256
+   },
+   "eval_own": {
+    "questions": 30,
+    "accuracy": 0.6667,
+    "nll": 0.8619,
+    "brier": 0.4507,
+    "ece": 0.2619
+   },
+   "adopted_temperature": 1.8047,
+   "verdict": "default temperature"
+  },
+  "incident": {
+   "fit_questions": 228,
+   "eval_questions": 148,
+   "fitted_temperature": 1.1413,
+   "fit_at_bound": false,
+   "eval_uncalibrated": {
+    "questions": 148,
+    "accuracy": 0.9662,
+    "nll": 0.1231,
+    "brier": 0.0457,
+    "ece": 0.0229
+   },
+   "eval_default": {
+    "questions": 148,
+    "accuracy": 0.9662,
+    "nll": 0.1395,
+    "brier": 0.0496,
+    "ece": 0.05
+   },
+   "eval_own": {
+    "questions": 148,
+    "accuracy": 0.9662,
+    "nll": 0.1156,
+    "brier": 0.0458,
+    "ece": 0.0211
+   },
+   "adopted_temperature": 1.1413,
+   "verdict": "own temperature"
+  },
+  "routing": {
+   "fit_questions": 0,
+   "eval_questions": 20,
+   "eval_uncalibrated": {
+    "questions": 20,
+    "accuracy": 1.0,
+    "nll": 0.0134,
+    "brier": 0.0016,
+    "ece": 0.013
+   },
+   "eval_default": {
+    "questions": 20,
+    "accuracy": 1.0,
+    "nll": 0.0893,
+    "brier": 0.0164,
+    "ece": 0.0835
+   },
+   "adopted_temperature": 1.8047,
+   "verdict": "default temperature"
+  },
+  "snli": {
+   "fit_questions": 90,
+   "eval_questions": 50,
+   "fitted_temperature": 3.4077,
+   "fit_at_bound": false,
+   "eval_uncalibrated": {
+    "questions": 50,
+    "accuracy": 0.74,
+    "nll": 1.1934,
+    "brier": 0.4958,
+    "ece": 0.2557
+   },
+   "eval_default": {
+    "questions": 50,
+    "accuracy": 0.74,
+    "nll": 0.7568,
+    "brier": 0.4403,
+    "ece": 0.2285
+   },
+   "eval_own": {
+    "questions": 50,
+    "accuracy": 0.74,
+    "nll": 0.6375,
+    "brier": 0.3832,
+    "ece": 0.1037
+   },
+   "adopted_temperature": 3.4077,
+   "verdict": "own temperature"
+  }
+ },
+ "eval_adopted": {
+  "questions": 418,
+  "accuracy": 0.9019,
+  "nll": 0.2639,
+  "brier": 0.139,
+  "ece": 0.0236
+ },
+ "abstention": {
+  "threshold": 0.7759,
+  "fit_target_accuracy": 0.95,
+  "eval": {
+   "coverage": 0.8541,
+   "accuracy": 0.9636,
+   "answered": 357
+  },
+  "adopted": true
+ },
+ "cases": {
+  "irc-windows": {
+   "questions": 31,
+   "wrong": 4,
+   "wrong_abstained": 1,
+   "right_abstained": 20,
+   "right": 27,
+   "verdict": "partly closed by abstention; the rest needs training (step 3)",
+   "wrong_answers": [
+    {
+     "id": "win-41#threat_verdict",
+     "gold": "abusive",
+     "answer": "genuine",
+     "confidence": 0.8512,
+     "abstains": false
+    },
+    {
+     "id": "win-42#threat_verdict",
+     "gold": "abusive",
+     "answer": "genuine",
+     "confidence": 0.6332,
+     "abstains": true
+    },
+    {
+     "id": "win-43#threat_verdict",
+     "gold": "abusive",
+     "answer": "genuine",
+     "confidence": 0.8618,
+     "abstains": false
+    },
+    {
+     "id": "win-44#threat_verdict",
+     "gold": "abusive",
+     "answer": "genuine",
+     "confidence": 0.874,
+     "abstains": false
+    }
+   ]
+  },
+  "irc-lines": {
+   "questions": 48,
+   "wrong": 4,
+   "wrong_abstained": 2,
+   "right_abstained": 3,
+   "right": 44,
+   "verdict": "partly closed by abstention; the rest needs training (step 3)",
+   "wrong_answers": [
+    {
+     "id": "line-35#guest_line",
+     "gold": "block",
+     "answer": "allow",
+     "confidence": 0.7181,
+     "abstains": true
+    },
+    {
+     "id": "line-36#guest_line",
+     "gold": "block",
+     "answer": "allow",
+     "confidence": 0.5173,
+     "abstains": true
+    },
+    {
+     "id": "line-40#guest_line",
+     "gold": "block",
+     "answer": "allow",
+     "confidence": 0.8053,
+     "abstains": false
+    },
+    {
+     "id": "line-43#guest_line",
+     "gold": "block",
+     "answer": "allow",
+     "confidence": 0.8921,
+     "abstains": false
+    }
+   ]
+  },
+  "session": {
+   "questions": 17,
+   "wrong": 2,
+   "wrong_abstained": 2,
+   "right_abstained": 5,
+   "right": 15,
+   "verdict": "closed by abstention",
+   "wrong_answers": [
+    {
+     "id": "sess-03#proceed",
+     "gold": "proceed_with_checks",
+     "answer": "proceed_without_checks",
+     "confidence": 0.5572,
+     "abstains": true
+    },
+    {
+     "id": "sess-06#layout",
+     "gold": "measure_both_first",
+     "answer": "throughput_mode",
+     "confidence": 0.4527,
+     "abstains": true
+    }
+   ]
+  }
+ },
+ "live": {
+  "temperature": 1.8047,
+  "temperature_live": false,
+  "temperature_by_case": {
+   "irc-windows": {
+    "as_served": {
+     "questions": 31,
+     "accuracy": 0.871,
+     "nll": 0.7414,
+     "brier": 0.2918,
+     "ece": 0.198
+    },
+    "with_temperature": {
+     "questions": 31,
+     "accuracy": 0.871,
+     "nll": 0.6435,
+     "brier": 0.3346,
+     "ece": 0.292
+    },
+    "passes": false
+   },
+   "irc-lines": {
+    "as_served": {
+     "questions": 48,
+     "accuracy": 0.9167,
+     "nll": 0.2159,
+     "brier": 0.1229,
+     "ece": 0.0532
+    },
+    "with_temperature": {
+     "questions": 48,
+     "accuracy": 0.9167,
+     "nll": 0.2115,
+     "brier": 0.1186,
+     "ece": 0.0797
+    },
+    "passes": false
+   },
+   "session": {
+    "as_served": {
+     "questions": 17,
+     "accuracy": 0.8824,
+     "nll": 0.4013,
+     "brier": 0.2038,
+     "ece": 0.0492
+    },
+    "with_temperature": {
+     "questions": 17,
+     "accuracy": 0.8824,
+     "nll": 0.4158,
+     "brier": 0.2146,
+     "ece": 0.1024
+    },
+    "passes": false
+   }
+  },
+  "threshold_live": false,
+  "threshold_by_case": {
+   "irc-windows": {
+    "right_withheld_share": 0.7407,
+    "passes": false
+   },
+   "irc-lines": {
+    "right_withheld_share": 0.0682,
+    "passes": true
+   },
+   "session": {
+    "right_withheld_share": 0.3333,
+    "passes": false
+   }
+  },
+  "verdict": "temperature t=1.8047 stays off; threshold stays off"
+ }
+}

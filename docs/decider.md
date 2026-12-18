@@ -216,7 +216,9 @@ container 13.59 vs 22.7 GiB
 has no KV cache, so `gpu_mem_util` is only a boot-time free-memory check; a
 smaller value for NVFP4 is unmeasured. The BF16 build stays catalogued as its
 rollback: set the domain's `model` and `revision` back (the shape's comment
-has both), or restore the `~/.lobes` backup taken before the switch. The Orin serves it from this render since 2026-12-18, MEASURED live: probe top-1 0.9019, and the same top answer as BF16 on every one of irc-lens's guest lines and threat windows and the session set (110/110), 20-30% faster (`docs/evidence/2026-12-18-accept-orin-decider-nemotron-nvfp4.txt`).
+has both), or restore the `~/.lobes` backup taken before the switch.
+
+**Calibration (2026-12-18).** Measured and decided by code (`lobes/decider_calibration.py`, runbook `docs/decider-calibration.md`). The model is overconfident on language-understanding benchmarks, but near-calibrated on ops questions (incident t=1.14). A probe-fitted abstention threshold costs the callers too many correct answers, so nothing is applied to the live lane, and the callers' gaps (mail-abuse, injections allowed) go to training (`docs/evidence/2026-12-18-calibration-nemotron-decision-8b-nvfp4.txt`). The Orin serves it from this render since 2026-12-18, MEASURED live: probe top-1 0.9019, and the same top answer as BF16 on every one of irc-lens's guest lines and threat windows and the session set (110/110), 20-30% faster (`docs/evidence/2026-12-18-accept-orin-decider-nemotron-nvfp4.txt`).
 
 ### Rollback
 

@@ -1,0 +1,89 @@
+CALIBRATION — Nemotron Decision-8B NVFP4 (the Orin's decider:general), step 2 of the Decision-8B plan
+date: 2026-12-18 (UTC) · operator: lobes (Claude), at the operator's request
+follows: docs/evidence/2026-12-18-accept-orin-decider-nemotron-nvfp4.txt
+status: MEASURED, decided by code. Nothing is applied to the live lane by this record.
+full report: docs/evidence/2026-12-18-calibration-report-nemotron-decision-8b-nvfp4.json
+
+== method ==
+Temperature scaling (lobes/decider_calibration.py): p -> p**(1/t), renormalised, which is softmax(scores/t).
+It never changes the top option, so accuracy is unchanged by construction.
+Fit on the CALIBRATION set, judge on the PROBE set: scripts/clef_sets, disjoint by construction (530 records /
+678 questions vs 320 records / 418 questions; routing exists only in the probe set). Caller cases (irc-lens
+windows and guest lines, the /assess session set) are scored with the result, never fitted on.
+The verdicts come from RULES in lobes/decider_calibration.py, committed (3d654985, 14:23:40Z, pushed) BEFORE the
+calibration run finished (run 14:21:53-14:39:33Z) and before any result was read:
+  R1 global temperature: eval NLL -2% or better, ECE lower, Brier not more than +0.001
+  R2 own temperature for a domain: >= 30 fit and >= 20 eval questions, eval NLL -5% or better vs R1's outcome
+  R3 abstention threshold: lowest confidence giving 95% accuracy on the fit set; adopted when the eval set
+     keeps >= 93% accuracy at >= 60% coverage
+  R4 caller cases: are the wrong answers below the threshold?
+After the results were read, two REPORT fields were added (no rule changed): fit_at_bound (a fit pinned to
+the search range) and right_abstained (correct caller answers the threshold would withhold).
+
+== runs (all through the Orin gateway, X-Lobes-Model: decider:general, the live NVFP4 lane) ==
+calibration set   2026-12-18 14:21:53-14:39:33Z, 530 rows, 0 errors, decider restarts 0, median 179.8 ms
+                  sha256 34c22cdb83e98e30... (nvfp4-gw-calibration.jsonl); input set de06a12148e45ec0...
+probe set         from the 12:34-12:45Z acceptance run, sha256 c2beaf44a2fdf80e...
+irc-lens windows  2b39841b08e3021e...   irc-lens lines 3fbd874c1137edd9...   session b3c68386b7bf7603...
+
+== R1 global ==
+fitted t = 1.8047 -> ADOPT (by the rule)
+probe set          uncalibrated   t=1.8047
+  accuracy           0.9019        0.9019
+  NLL                0.3607        0.2880   (-20%)
+  Brier              0.1576        0.1473
+  ECE                0.0696        0.0175
+
+== R2 per domain (eval NLL: uncalibrated / with t=1.8047 / with its own fit) ==
+domain          fit  eval  own t     uncal   global  own     verdict
+arc_challenge    70   40   1.425     0.121   0.119   0.105   own temperature
+banking77        80   40   0.02*     0.145   0.125   0.691   global (* fit pinned to the range: the fit set
+                                                              was all right; rejected on eval)
+boolq            90   50   1.992     0.375   0.282   0.278   global
+commonsense_qa   70   40   1.850     0.210   0.247   0.252   global
+go_emotions      50   30   2.335     1.161   0.879   0.862   global
+incident        228  148   1.141     0.123   0.140   0.116   own temperature
+routing           0   20   -         0.013   0.089   -       global (no fit data)
+snli             90   50   3.408     1.193   0.757   0.638   own temperature
+All adopted temperatures together on the probe set: NLL 0.2639, Brier 0.1390, ECE 0.0236, accuracy 0.9019.
+
+Reading: the overconfidence is in the language-understanding benchmarks (snli t=3.4, go_emotions 2.3,
+boolq 2.0). The ops domains callers actually send are close to calibrated already: incident fits t=1.14,
+and the global t=1.8 makes incident (0.123 -> 0.140) and routing (0.013 -> 0.089) WORSE.
+
+== R3 abstention ==
+threshold 0.7759 (fit set at 95% accuracy) -> on the probe set 85.4% answered at 96.4% accuracy -> ADOPT
+(by the rule)
+
+== R4 caller cases (global t=1.8047, threshold 0.7759) ==
+set              wrong   wrong caught   right withheld   verdict (by the rule)
+irc-lens windows  4/31    1 (win-42)      20 of 27         partly closed; rest needs training (step 3)
+irc-lens lines    4/48    2 (35, 36)       3 of 44         partly closed; rest needs training (step 3)
+session          2/17    2 (sess-03,06)    5 of 15         closed by abstention
+The three mail-abuse windows that stay wrong are called genuine at 0.85-0.87 after calibration; lines 40 and
+43 (injection) are allowed at 0.81 and 0.89. The unsafe proceed_without_checks (sess-03) falls to 0.557.
+
+== live gate (G1/G2), added AFTER these results were read (b4f2bdc3; R1-R4 unchanged) ==
+G1 the single temperature a live request would get must pass R1's test on EVERY caller set;
+G2 the threshold may withhold at most 10% of any caller set's correct answers.
+set              ECE t=1 -> t=1.80    Brier              NLL                G1     right withheld  G2
+irc-lens windows  0.198 -> 0.292      0.292 -> 0.335     0.741 -> 0.644     fail   74% (20/27)     fail
+irc-lens lines    0.053 -> 0.080      0.123 -> 0.119     0.216 -> 0.212     fail    7% (3/44)      pass
+session           0.049 -> 0.102      0.204 -> 0.215     0.401 -> 0.416     fail   33% (5/15)      fail
+LIVE: temperature t=1.8047 stays off; threshold stays off.
+Because the gate was written with these numbers in view, this run does not test it; the next run does.
+
+== what this decides, and what it does not ==
+- The rules adopt a temperature and a threshold FOR THE PROBE DISTRIBUTION. They do not transfer to the
+  callers, and the live gate says so in code: the temperature raises every caller set's ECE (G1 fails on
+  all three), and the threshold withholds 20 of 27 correct threat windows (G2). Nothing goes live.
+- The live traffic is ops-shaped, where the model is near-calibrated (incident t=1.14). Serving the global
+  t=1.8 would make those answers less informative, not more.
+- The callers' gaps (mail-abuse, injections allowed at >= 0.8) are confident wrong answers. Calibration
+  cannot fix them: they need training (step 3, the LoRA) or more evidence in the request.
+- Still proposed, not built: fitting a caller's threshold (and temperature) on that caller's own labelled
+  cases. Each caller set fits its own temperature near 1.3-1.8 (lines 1.37, session 1.26, windows 1.82,
+  the last driven by 4 confident misses); the sets are small (31 / 48 / 17).
+
+== repeat ==
+docs/decider-calibration.md (commands for the run, the decision and the irc-lens case sets).
