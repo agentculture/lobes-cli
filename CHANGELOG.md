@@ -11,6 +11,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Catalog entry `nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4@c6b695cf`: NVIDIA's own ModelOpt mixed NVFP4/FP8 build of Decision-8B (quantization `modelopt_mixed`, engine `vllm-decision`). On the Orin's Ampere vLLM runs it weight-only through Marlin kernels with bf16 activations.
 - Evidence: `docs/evidence/2026-12-18-ab-nemotron-decision-8b-nvfp4-orin.txt`. On the Orin, same image and knobs, NVFP4 vs BF16 on the 418-question probe set: top-1 0.9019 for both, 99.04% top-1 agreement, Brier 0.1584 vs 0.1590, median 177.6 vs 213.0 ms, weights 6.71 vs 15.94 GiB, container 13.59 vs 22.7 GiB.
 
+### Fixed
+
+- `lobes-compose.sh` (the lobes-deploy skill) refuses when `lobes fleet files` cannot answer: `lobes` not on PATH, the command failing, or no `-f` chain. Before, an empty chain let compose fall back to `docker-compose.yml` + `docker-compose.override.yml` alone, dropping the shape override. On the Orin, 2026-12-18, over a non-interactive ssh, that recreated `decider-general` from its base definition (a Clef sidecar) for about a minute before it was removed. No request was served by it.
+
 ### Changed
 
 - `orin-decider-nemotron` serves the NVFP4 build for `decider:general` instead of the BF16 build. Every other knob is unchanged (util 0.38, 16385 window, 32g, the same pinned image, `clef` alias). The BF16 build stays catalogued as the rollback, and the shape's comment records its `model` and `revision`.

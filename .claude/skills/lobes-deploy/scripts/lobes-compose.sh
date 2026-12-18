@@ -54,7 +54,14 @@ esac
 [ -f "$dir/docker-compose.yml" ] || { echo "lobes-compose: $dir has no docker-compose.yml (not scaffolded? see 'lobes init')" >&2; exit 2; }
 
 # The deployment's own -f chain, from the CLI (one line per argv element).
-mapfile -t files < <(lobes fleet files --compose-dir "$dir")
+# Refuse when the CLI cannot answer: an empty chain makes compose fall back to
+# docker-compose.yml + docker-compose.override.yml alone, which drops the shape
+# override and recreates a service from its base definition. That happened on
+# the Orin, 2026-12-18, over a non-interactive ssh with ~/.local/bin off PATH.
+command -v lobes >/dev/null || { echo "lobes-compose: REFUSED — 'lobes' is not on PATH (non-interactive ssh? try PATH=\$HOME/.local/bin:\$PATH)." >&2; exit 2; }
+chain="$(lobes fleet files --compose-dir "$dir")" || { echo "lobes-compose: REFUSED — 'lobes fleet files' failed for $dir." >&2; exit 2; }
+mapfile -t files <<<"$chain"
+[ "${#files[@]}" -ge 2 ] && [ "${files[0]}" = "-f" ] || { echo "lobes-compose: REFUSED — 'lobes fleet files' returned no -f chain for $dir." >&2; exit 2; }
 
 # `--profile X` is a GLOBAL compose option: after the subcommand
 # (`up -d --no-deps --profile innereye comfyui`) compose rejects it with
