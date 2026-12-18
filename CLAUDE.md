@@ -304,8 +304,14 @@ record in `docs/decider.md`); the
 until its live acceptance, #108). Responsibilities include `final_decision`;
 forbidden `repo_action`, `security_decision`. See `docs/decider.md`.
 
-**What the Orin's `decider:general` serves today (since 2026-12-17): NVIDIA's
-Nemotron Decision-8B (BF16), not Clef.** The operator kept it after a live A/B.
+**What the Orin's `decider:general` serves today: NVIDIA's Nemotron
+Decision-8B, not Clef — its NVFP4 build since 2026-12-18, the BF16 build
+before that (from 2026-12-17).** The operator kept Decision-8B after a live A/B,
+then locked NVIDIA's NVFP4 build after a same-box A/B with BF16 (top-1 0.9019
+both, 99.04% agreement, 13-20% faster, container 13.59 vs 22.7 GiB;
+`docs/evidence/2026-12-18-ab-nemotron-decision-8b-nvfp4-orin.txt`), and the
+render is MEASURED live (`docs/evidence/2026-12-18-accept-orin-decider-nemotron-nvfp4.txt`:
+same top answer as BF16 on all 110 irc-lens and session questions).
 Since 2026-12-18 the Orin renders `orin-decider-nemotron` (gateway 0.102.0), the
 first **`vllm-systemone`** backend: vLLM's own `/v1/systemone`, no sidecar, from
 a digest-pinned `image`, `--served-model-name <id> clef`. The render is MEASURED

@@ -20,16 +20,28 @@ WRAPPER = Path(__file__).resolve().parents[1] / (
 pytestmark = pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
 
 
-def _run(tmp_path: Path, *args: str) -> subprocess.CompletedProcess:
+def _run(
+    tmp_path: Path, *args: str, stub_body: str | None = "printf -- '-f\\ndocker-compose.yml\\n'"
+) -> subprocess.CompletedProcess:
     deploy = tmp_path / "deploy"
     deploy.mkdir(exist_ok=True)
     (deploy / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
-    stub = bin_dir / "lobes"
-    stub.write_text("#!/usr/bin/env bash\nprintf -- '-f\\ndocker-compose.yml\\n'\n")
-    stub.chmod(0o755)
-    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+    if stub_body is not None:
+        stub = bin_dir / "lobes"
+        stub.write_text(f"#!/usr/bin/env bash\n{stub_body}\n")
+        stub.chmod(0o755)
+        path = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
+    else:
+        # A private bin holding only links to the tools the wrapper runs, so a
+        # real `lobes` anywhere on the runner (even in /usr/bin) cannot leak in.
+        tools = tmp_path / "tools"
+        tools.mkdir(exist_ok=True)
+        for tool in ("bash", "env"):
+            (tools / tool).symlink_to(shutil.which(tool))
+        path = str(tools)
+    env = {**os.environ, "PATH": path}
     return subprocess.run(  # nosec B603 - fixed local script, test-only args
         ["bash", str(WRAPPER), "--compose-dir", str(deploy), *args],
         capture_output=True,
@@ -91,3 +103,20 @@ def test_the_template_folder_is_refused(tmp_path) -> None:
     )
     assert out.returncode == 2
     assert "REFUSED" in out.stderr
+
+
+# 2026-12-18, the Orin: over a non-interactive ssh `lobes` was off PATH, the -f
+# chain came back empty, and compose recreated decider-general from the base
+# file alone (no shape override). The wrapper must refuse instead.
+@pytest.mark.parametrize(
+    "stub_body",
+    [None, "exit 3", "true"],
+    ids=["lobes-not-on-path", "fleet-files-fails", "empty-chain"],
+)
+def test_no_file_chain_is_refused(tmp_path, stub_body) -> None:
+    out = _run(tmp_path, "up", "-d", "--no-deps", "decider-general", stub_body=stub_body)
+    assert out.returncode == 2
+    assert "REFUSED" in out.stderr
+    assert "docker compose" not in out.stdout
+    if stub_body is None:
+        assert "not on PATH" in out.stderr

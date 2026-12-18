@@ -1,9 +1,8 @@
 """The ``orin-decider-nemotron`` shape and the native ``vllm-systemone`` decider backend.
 
 orin-embed plus ``decider:general`` served by NVIDIA's Nemotron Decision-8B
-through vLLM's OWN ``POST /v1/systemone`` (no lobes sidecar), at the values the
-2026-12-17 Orin runs measured. The render itself is DECLARED until a box boots
-it (#108).
+(its own NVFP4 build since 2026-12-18) through vLLM's OWN ``POST /v1/systemone``
+(no lobes sidecar), at the values the 2026-12-17/18 Orin runs measured.
 """
 
 from __future__ import annotations
@@ -24,8 +23,9 @@ from lobes.profiles.shapes import Shape, builtin_shape_names, resolve_shape
 from lobes.roles import _decider_domain_entry
 
 _SHAPE = "orin-decider-nemotron"
-_MODEL = "nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16"
-_REVISION = "cb83b363e8cbef0b2345a5f656eee0c5fc820146"
+_MODEL = "nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4"
+_REVISION = "c6b695cf42f0130b159163e580d1af765c9fd804"
+_BF16 = "nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16"
 _IMAGE = "vllm/vllm-openai@sha256:5a518e6015c5a32d379bb63d1c6ec8786ff9f540199c9da49ef7660ec0ffc2cc"
 
 
@@ -79,8 +79,10 @@ def test_the_measured_budget_is_rendered() -> None:
     assert flag("--gpu-memory-utilization") == "0.38"
     # One read must fit one scheduling step: both budgets are the same.
     assert flag("--max-model-len") == flag("--max-num-batched-tokens") == "16385"
-    # The measured run passed --dtype bfloat16 explicitly; the render matches it.
+    # bf16 activations: the NVFP4 build runs weight-only on the Orin's Ampere.
     assert flag("--dtype") == "bfloat16"
+    # No --quantization: vLLM reads the checkpoint's own (modelopt_mixed).
+    assert "--quantization" not in cmd
 
 
 def test_replies_name_the_real_checkpoint_and_clef_callers_still_work() -> None:
@@ -103,9 +105,17 @@ def test_the_gateway_is_wired_and_advertises_the_usable_window() -> None:
     assert "decider" in env["COMPOSE_PROFILES"].split(",")
 
 
+def test_the_bf16_build_stays_catalogued_as_the_rollback() -> None:
+    bf16 = next(m for m in SUPPORTED_MODELS if m.id == _BF16)
+    nvfp4 = next(m for m in SUPPORTED_MODELS if m.id == _MODEL)
+    assert bf16.quantization == "none"
+    assert (bf16.engine, bf16.task) == (nvfp4.engine, nvfp4.task)
+
+
 def test_the_advert_carries_the_native_runtime() -> None:
     entry = _decider_domain_entry(f"{_MODEL}@{_REVISION}", True, 16384)
-    assert entry["quant"] == "none"
+    # What vLLM resolves for the checkpoint on the Orin (2026-12-18 engine log).
+    assert entry["quant"] == "modelopt_mixed"
     assert entry["fingerprint"]["runtime"] == ENGINE_VLLM_DECISION
     assert entry["fingerprint"]["max_model_len"] == 16384
 

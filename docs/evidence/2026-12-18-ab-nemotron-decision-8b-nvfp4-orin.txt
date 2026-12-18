@@ -1,0 +1,102 @@
+A/B — Nemotron Decision-8B: NVIDIA's NVFP4 build vs the BF16 build, on the Jetson AGX Orin 64GB
+date: 2026-12-18 (UTC) · operator: lobes (Claude), at the operator's request
+follows: docs/evidence/2026-12-18-accept-orin-decider-nemotron.txt (BF16, booted from the render)
+status: MEASURED. NVFP4 matches BF16 on accuracy and calibration, is 13-20% faster, and needs
+        9.1 GiB less memory. The operator locked NVFP4 for decider:general after this run
+        (the orin-decider-nemotron shape now renders it). The checkpoint is NVIDIA's; we
+        did not quantize or heal anything.
+
+== the two checkpoints ==
+BF16   nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16  @ cb83b363e8cbef0b2345a5f656eee0c5fc820146
+NVFP4  nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4 @ c6b695cf42f0130b159163e580d1af765c9fd804
+       ModelOpt 0.48.0, quant_method modelopt, MIXED_PRECISION, made by NVIDIA with
+       quantization-aware distillation:
+         group_0  FP8 W8A8        99 projections
+         group_1  NVFP4 group 16  139 projections
+         lm_head, embed_tokens    bf16
+       On sm_87 vLLM resolves quantization=modelopt_mixed and picks MarlinFp8LinearKernel and
+       MarlinNvFp4LinearKernel: weight-only, activations bf16.
+Search on the Hub the same day: no vLLM-servable int4 W4A16 / AWQ / GPTQ build of Decision-8B
+exists (others are MLX, GGUF, or a copy of NVIDIA's NVFP4), so NVFP4 was the 4-bit arm.
+
+== how it ran ==
+Same image for both: vllm/vllm-openai@sha256:5a518e6015c5a32d379bb63d1c6ec8786ff9f540199c9da49ef7660ec0ffc2cc
+(vLLM 0.35.0rc1.dev724+g910d7541d). Same knobs as the render: --max-model-len 16385,
+--max-num-batched-tokens 16385, --gpu-memory-utilization 0.38, --served-model-name <id> clef.
+BF16 = the rendered model-gear-decider-general container. NVFP4 = a hand-run container
+`dec8b-nvfp4` on the lobes_default network (no --dtype flag; vLLM resolved dtype bfloat16).
+
+The two ran one after the other, not side by side. A first NVFP4 boot BESIDE the live BF16
+lane (util 0.15, 12g cap) was stopped by my own memory guard at 2,744 MB available during
+the weight load (exit 137, not an OOM; no live lane was touched). The full window needs about
+10.5 GiB, which would have left under 2 GiB free, so with the operator's approval the decider
+was swapped instead:
+  10:11:34Z  BF16 lane stopped
+  10:11:46Z  dec8b-nvfp4 started (after evicting 8 GB of download page cache with
+             posix_fadvise DONTNEED; free memory back to 11.6 GB)
+  10:14:47Z  NVFP4 up (engine init 108.6 s, of which compile 34.2 s; weights load 9.3 s)
+  ...        probe run against NVFP4
+  10:25:54Z  dec8b-nvfp4 stopped
+  10:27:38Z  BF16 lane healthy again (`docker start` of the rendered container), restarts 0;
+             a request through the Orin's gateway answered 200 in 1.55 s.
+Decider outage about 16 minutes. No organic decider traffic in the 24 hours before.
+
+The probe client ran inside the Orin's compose network, straight to each lane (no mesh hop):
+  docker run --rm --network lobes_default -v ~/dec8b-ab:/w --entrypoint python3 <same image> \
+      /w/run_probe.py ... http://decider-general:8000/v1/systemone
+Probe set: the 418-question / 320-record set every decider acceptance uses. Sanity check: the
+BF16 direct run reproduces the morning's through-mesh run's probabilities exactly.
+
+== memory ==
+                         BF16        NVFP4       ratio
+weights on the GPU       15.94 GiB    6.71 GiB   0.42
+checkpoint on disk       16 GB        6.7 GB
+container resident       22.7 GiB    13.59 GiB   0.60
+weights load             41.0 s       9.3 s
+CUDA graph capture       0.13 GiB     0.77 GiB
+vLLM logs "the model has no KV cache" for both: a decision read is one bidirectional prefill,
+so memory is weights plus prefill working space. The util is a boot-time free-memory check,
+not a reservation. A smaller util for NVFP4 (about 0.24 would cover it) is UNMEASURED.
+
+== accuracy and calibration (418 questions, 0 failed records each) ==
+                         BF16        NVFP4
+top-1                    0.9019      0.9019
+Brier (summed/options)   0.1590      0.1584
+ECE (10 bins)            0.0635      0.0624
+NVFP4 vs BF16: top-1 agreement 0.9904 (414/418; promotable at the 0.97 bar), KL mean 0.00332,
+KL max 0.17438, mean |dp| per option 0.0054.
+
+by source (accuracy BF16 -> NVFP4, agreement):
+  arc_challenge   40   0.975 -> 0.975   1.00
+  banking77       40   0.975 -> 0.975   1.00
+  boolq           50   0.88  -> 0.86    0.98
+  commonsense_qa  40   0.90  -> 0.90    1.00
+  go_emotions     30   0.667 -> 0.70    0.90
+  incident       148   0.9595 -> 0.9595 1.00
+  routing         20   1.00  -> 1.00    1.00
+  snli            50   0.74  -> 0.74    1.00
+
+The 4 flips, all low-confidence:
+  boolq 1204        BF16 right (false, 0.531); NVFP4 wrong (true, 0.577)
+  go_emotions 5162  BF16 wrong; NVFP4 right (approval, 0.458)
+  go_emotions 710   both wrong, different answers
+  go_emotions 2862  both wrong, different answers
+
+== latency (same record, NVFP4 / BF16, median of the per-record ratio) ==
+input tokens   records   BF16 median   NVFP4 median   ratio
+<= 1024          270       210.5 ms      176.7 ms     0.832
+1025-4096         10      1749.8 ms     1411.5 ms     0.805
+> 4096            40     11259.5 ms     9631.0 ms     0.869
+overall median 213.0 -> 177.6 ms; p90 4359.9 -> 3561.8 ms.
+Smaller weights mean fewer memory reads; on the Orin that outweighs the Marlin unpacking.
+
+== not covered here ==
+- The callers' own cases (irc-lens guest lines and threat windows, the /assess session set):
+  run against the rendered NVFP4 lane in the acceptance that follows this A/B.
+- A smaller gpu_mem_util or mem_limit for NVFP4.
+- The quality gaps the BF16 build has (never answers "unclear"; Brier ~0.158) are the same:
+  quantizing neither fixed nor worsened them.
+
+== left on the Orin ==
+dec8b-nvfp4 (stopped, kept), the NVFP4 snapshot in the HF cache (6.7 GB), ~/dec8b-ab
+(run_probe.py, probe.jsonl, bf16-direct.jsonl, nvfp4-direct.jsonl), ~/dec8b-nvfp4-cache.

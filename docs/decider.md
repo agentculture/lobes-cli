@@ -21,7 +21,8 @@ caller defined, not an open-ended action.
 | `culture-dev/clef-27b-NVFP4` | NVFP4 (W4A4) | Blackwell (DGX Spark) | MEASURED; mis-calibrated on the Jetson AGX Thor |
 | `Cloudflare/clef` | none (bf16) | DGX Spark, `clef` backend | MEASURED (the interim, and the reference) |
 | `StrandsAgents/strands-decider-2B-qwen3.5-v1-2610` | none (bf16) | any box with ~8 GB | DECLARED/UNVALIDATED (#108) |
-| `nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16` | none (bf16) | Jetson AGX Orin, `vllm-systemone` backend (no sidecar) | MEASURED zero-shot (below); serving `decider:general` on the Orin since 2026-12-17 |
+| `nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16` | none (bf16) | Jetson AGX Orin, `vllm-systemone` backend (no sidecar) | MEASURED zero-shot (below); served `decider:general` on the Orin 2026-12-17 to 2026-12-18; the rollback for the NVFP4 build |
+| `nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4` | NVIDIA's ModelOpt mix: NVFP4 + FP8 weights, bf16 activations on the Orin (`modelopt_mixed`) | Jetson AGX Orin, `vllm-systemone` backend | MEASURED against BF16 (below); serving `decider:general` on the Orin since 2026-12-18 |
 
 All three Clef builds are made from `Cloudflare/clef@2f3de3dd85f379784083b0814d997ab627200f0c`
 (Apache-2.0, a Qwen3.8-27B post-train with a joint schema head). The two
@@ -201,6 +202,21 @@ same probe set scored top-1 0.9019 through the mesh, 99.52% top-1 agreement
 with the plain run, KL mean 7e-05
 (`docs/evidence/2026-12-18-accept-orin-decider-nemotron.txt`). `orin-decider`
 is its rollback, by the same procedure as below.
+
+**NVFP4 since 2026-12-18.** The shape now serves NVIDIA's own quantized build,
+`nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4@c6b695cf` (ModelOpt mixed
+precision: 139 projections NVFP4, 99 FP8, `lm_head` and embeddings bf16). The
+Orin's Ampere has no FP4 compute, so vLLM runs it weight-only through Marlin
+kernels with bf16 activations. Every other knob is unchanged. On the Orin, same
+image and knobs, one build after the other: top-1 0.9019 for both, 99.04% top-1
+agreement (4 low-confidence flips), Brier 0.1584 vs 0.1590, median 177.6 vs
+213.0 ms (13-20% faster at every prompt length), weights 6.71 vs 15.94 GiB,
+container 13.59 vs 22.7 GiB
+(`docs/evidence/2026-12-18-ab-nemotron-decision-8b-nvfp4-orin.txt`). The model
+has no KV cache, so `gpu_mem_util` is only a boot-time free-memory check; a
+smaller value for NVFP4 is unmeasured. The BF16 build stays catalogued as its
+rollback: set the domain's `model` and `revision` back (the shape's comment
+has both), or restore the `~/.lobes` backup taken before the switch. The Orin serves it from this render since 2026-12-18, MEASURED live: probe top-1 0.9019, and the same top answer as BF16 on every one of irc-lens's guest lines and threat windows and the session set (110/110), 20-30% faster (`docs/evidence/2026-12-18-accept-orin-decider-nemotron-nvfp4.txt`).
 
 ### Rollback
 

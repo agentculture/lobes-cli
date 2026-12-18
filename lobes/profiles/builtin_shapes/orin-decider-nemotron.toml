@@ -2,7 +2,11 @@
 #
 # orin-embed (embedder + reranker + the gemma2-embed lane, unchanged) PLUS the
 # decider role's default domain, `decider:general`, served by
-#   nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16 @ cb83b363 (OpenMDW-1.1, text only)
+#   nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4 @ c6b695cf (OpenMDW-1.1, text only)
+# -- NVIDIA's own ModelOpt mixed NVFP4/FP8 build of the BF16 checkpoint, run
+# weight-only (Marlin, bf16 activations) on the Orin's Ampere -- since
+# 2026-12-18 (the operator locked it after the A/B below; the BF16 build and its
+# values are the rollback, recorded at the end of this comment),
 # through vLLM's OWN POST /v1/systemone (NemotronForDecision, vllm#69723) --
 # backend `vllm-systemone`, no lobes sidecar. The engine runs from NVIDIA's image
 # for this model, pinned by its multi-arch index digest (tag
@@ -34,10 +38,26 @@
 # does not serve. Replies still name the real checkpoint (its id is the first
 # served name), so the substitution is visible.
 #
-# orin-decider (Clef W4A16) is the rollback shape: restore the ~/.lobes backup
-# taken before the switch; a re-render alone is not a rollback.
+# NVFP4, 2026-12-18 (docs/evidence/2026-12-18-ab-nemotron-decision-8b-nvfp4-orin.txt):
+# the same image and every knob above unchanged, run against the BF16 build on
+# the Orin's compose network, one after the other. 418-question probe top-1
+# 0.9019 both, 99.04% top-1 agreement (4 flips, all at confidence <= 0.58),
+# Brier 0.1584 vs 0.1590, median 177.6 vs 213.0 ms, weights 6.71 vs 15.94 GiB,
+# container 13.59 vs 22.7 GiB (the model has no KV cache, so the util is a
+# boot-time check, not a reservation). vLLM resolves quantization=modelopt_mixed;
+# dtype bfloat16 is the activation dtype. gpu_mem_util and mem_limit stay at
+# the measured BF16 values: a smaller budget is UNMEASURED.
+# FROM THIS RENDER since 2026-12-18 12:33Z, MEASURED: init 107.8 s, 12.19 GiB
+# under 32g at boot, probe top-1 0.9019, and the same top answer as BF16 on all
+# 110 irc-lens / session questions (docs/evidence/2026-12-18-accept-orin-decider-nemotron-nvfp4.txt).
+#
+# Rollback to BF16: model = "nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16",
+# revision = "cb83b363e8cbef0b2345a5f656eee0c5fc820146" (everything else the
+# same), or restore the ~/.lobes backup taken before the NVFP4 switch.
+# orin-decider (Clef W4A16) is the rollback shape for the whole variant: restore
+# the ~/.lobes backup taken before the switch; a re-render alone is not a rollback.
 name = "orin-decider-nemotron"
-summary = "Jetson AGX Orin 64GB -- orin-embed (embedder + reranker + gemma2-embed) plus decider:general (Nemotron Decision-8B BF16, vllm-systemone)"
+summary = "Jetson AGX Orin 64GB -- orin-embed (embedder + reranker + gemma2-embed) plus decider:general (Nemotron Decision-8B NVFP4, vllm-systemone)"
 
 hosts = ["embedder", "reranker", "decider"]
 lanes = ["gemma2-embed"]
@@ -51,8 +71,8 @@ tested_on = "jetson-agx-orin 2026-12-18"
 [decider_domains.general]
 backend = "vllm-systemone"
 image = "vllm/vllm-openai@sha256:5a518e6015c5a32d379bb63d1c6ec8786ff9f540199c9da49ef7660ec0ffc2cc"
-model = "nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16"
-revision = "cb83b363e8cbef0b2345a5f656eee0c5fc820146"
+model = "nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4"
+revision = "c6b695cf42f0130b159163e580d1af765c9fd804"
 served_aliases = "clef"
 dtype = "bfloat16"
 mem_limit = "32g"
