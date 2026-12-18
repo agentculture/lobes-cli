@@ -38,6 +38,11 @@ UTC. `~` marks a time rebuilt afterwards from file times; the rest were written 
 | 21:23:54-58 | GLM stopped: spark2 rank 0, then spark rank 1 (`docker stop`; restart policy `no`). |
 | 21:24:17 | Training started (section 7). |
 | 21:4x | Ledger committed (9de7a2a5). Converted to Markdown at the operator's request; the first rename commit (9f399473) carried the old text by mistake, fixed in the next commit. |
+| 21:47:47 | Step 120 validation 1.000 (nll 0.00033). |
+| 21:48:27 | Training finished, exit 0, 24 min. `LOWEST_VAL` = step 80 (ties on 105/105 correct). Recipe test on the 200 held-out generated windows (BF16, spark2): accuracy 1.000. |
+| 21:49:00-01 | GLM restarted: `docker start` on spark (rank 1) and spark2 (rank 0) together. GLM downtime began 21:23:58. |
+| 21:49 | Step-80 adapter converted for vLLM: tensor keys `base_model.model.encoder.layers.*` renamed to `base_model.model.model.layers.*` (AutoModel's internal name vs the checkpoint's), `target_modules` reduced to the 7 projection names. 476 tensors, byte-identical after the rename. |
+| 21:5x | Adapter copied to the workstation and the Orin (`~/dec8b-lora/adapters/irc-v1`); hashes match. |
 
 ## 1. Why an adapter, and what it must fix
 
@@ -139,3 +144,17 @@ the operator's prompt at run time.
 | 60 | 1.000 | 0.00038 | |
 | 80 | 1.000 | 7.9e-6 | very confident on its own families: watch A1/A2 |
 | 100 | 1.000 | 0.00051 | |
+| 120 | 1.000 | 0.00033 | last step; one spike at step 115 (train loss 0.47, grad norm 2.86) |
+
+- **Selected stage:** step 80 (`LOWEST_VAL`; the recipe scores `val_loss = -correct`, so ties keep the
+  earlier step once a later one does not improve). `stage.json` base fingerprint `d47237f2c8176893...`.
+- **Recipe's own test** (200 held-out generated windows, seed 3, BF16): accuracy 1.000, NLL 1.4e-6. In
+  family; the acceptance gate is judged on the serving lane instead (section 8).
+
+## 8. Adapter artefact
+
+| File | sha256 | Note |
+|---|---|---|
+| AutoModel stage `step_00000080/model/adapter_model.safetensors` | `6c5a7ecb6317d9ee` | as trained, keys `encoder.layers` |
+| `irc-v1/adapter_model.safetensors` | `4d52e8767dd1cbf1` | keys renamed for vLLM; 476 tensors, bf16, 178 MB |
+| `irc-v1/adapter_config.json` | `3b0b89d0bc98a79f` | PEFT LORA, r 32, alpha 64, 7 target modules |
