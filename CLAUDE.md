@@ -304,14 +304,15 @@ record in `docs/decider.md`); the
 until its live acceptance, #108). Responsibilities include `final_decision`;
 forbidden `repo_action`, `security_decision`. See `docs/decider.md`.
 
-**What the Orin's `decider:general` serves today (2026-12-17): NVIDIA's
+**What the Orin's `decider:general` serves today (since 2026-12-17): NVIDIA's
 Nemotron Decision-8B (BF16), not Clef.** The operator kept it after a live A/B.
-It runs from a plain `docker run` (`dec8b`, aliased `decider-general`, with
-`--served-model-name <id> clef`); `~/.lobes` still renders Clef. The shape for
-it is `orin-decider-nemotron`, the first **`vllm-systemone`** backend: vLLM's
-own `/v1/systemone`, no sidecar, from a digest-pinned `image`. It is text only,
-never answers `unclear`, and missed every mail-abuse window (irc-lens#104).
-Rollback: `docker stop dec8b && docker start model-gear-decider-general`. See
+Since 2026-12-18 the Orin renders `orin-decider-nemotron` (gateway 0.102.0), the
+first **`vllm-systemone`** backend: vLLM's own `/v1/systemone`, no sidecar, from
+a digest-pinned `image`, `--served-model-name <id> clef`. The render is MEASURED
+live (`docs/evidence/2026-12-18-accept-orin-decider-nemotron.txt`: probe top-1
+0.9019, 99.52% agreement with the hand-run spike). It is text only, never
+answers `unclear`, and missed every mail-abuse window (irc-lens#104). Rollback:
+restore `~/.lobes.bak-20261218T081026Z-pre-nemotron-shape` (Clef). See
 `docs/decider.md` and `docs/evidence/2026-12-17-live-nemotron-decision-8b-orin.txt`.
 
 **Specialist lanes sit beside the roles, not among them (2026-10-07).** The

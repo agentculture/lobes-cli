@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.102.1] - 2026-12-18
+
+### Added
+
+- Evidence: `docs/evidence/2026-12-18-accept-orin-decider-nemotron.txt`. The Jetson AGX Orin now runs `orin-decider-nemotron` from the render (lobes 0.102.0): booted with no restarts (init 98.6 s, 21.77 GiB under 32g), no host port, 401 without the bearer, reached through the mesh. On the 418-question probe set it scores top-1 0.9019 with 99.52% top-1 agreement with the hand-run spike (KL mean 7e-05). The shape and docs now call the render MEASURED.
+
+### Fixed
+
+- A decider-hosting shape renders `DECIDER_SERVED_NAME`: the `general` domain's model, else the first domain's. Without it the role-level `decider` entry in `/capabilities` fell back to the catalog's decider, so the Orin advertised Clef at the role level while serving Nemotron Decision-8B. The key is in the deployment lock's allowlist too.
+- The `gemma2-embed` lane's `mem_limit` is 8g, not 6g, in `orin-embed`, `orin-decider` and `orin-decider-nemotron` and in the compose default. 6g came from its first-boot measurement (4.69 GiB). In service the lane's GPU allocations, which a Jetson charges to the container's cgroup, grow past that: the Orin has run it at 8g by hand since 2026-10-09, before any decider shared the box, and on 2026-12-18 it read 8.03 GB (peak 8.09 GB) with 0 OOM events. Rendering any of these shapes no longer lowers the live limit. This is unrelated to the decider.
+
 ## [0.102.0] - 2026-12-18
 
 ### Added

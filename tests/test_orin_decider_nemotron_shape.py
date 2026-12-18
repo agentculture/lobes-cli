@@ -97,6 +97,9 @@ def test_the_gateway_is_wired_and_advertises_the_usable_window() -> None:
     assert env["DECIDER_DOMAIN_MODELS"] == f"general={_MODEL}@{_REVISION}"
     # vLLM reserves one token for the readout: 16385 - 1 input tokens per read.
     assert env["DECIDER_DOMAIN_CONTEXTS"] == "general=16384"
+    # The role-level advert names the served checkpoint, not the catalog's
+    # default decider (Clef) -- found live on the Orin, 2026-12-18.
+    assert env["DECIDER_SERVED_NAME"] == _MODEL
     assert "decider" in env["COMPOSE_PROFILES"].split(",")
 
 
@@ -155,3 +158,32 @@ def _domain_shape(**domain: str) -> Shape:
 def test_invalid_native_domains_are_refused(domain: dict) -> None:
     with pytest.raises(ModelGearError):
         _domain_shape(**domain)
+
+
+def test_the_served_name_follows_general_else_the_first_domain() -> None:
+    from lobes.profiles.shape_render import decider_domains_env
+
+    profile = resolve_profile("orin")
+    clef = decider_domains_env(resolve_shape("orin-decider"), profile)
+    assert (
+        clef["DECIDER_SERVED_NAME"]
+        == resolve_shape("orin-decider").decider_domains["general"]["model"]
+    )
+    shape = Shape.from_dict(
+        "x",
+        {
+            "hosts": ["embedder", "reranker", "decider"],
+            "decider_domains": {
+                "triage": {"backend": "clef", "model": "a/first", "mem_limit": "8g"},
+                "other": {"backend": "clef", "model": "b/second", "mem_limit": "8g"},
+            },
+        },
+    )
+    assert decider_domains_env(shape, profile)["DECIDER_SERVED_NAME"] == "a/first"
+
+
+def test_the_served_name_is_in_the_deployment_lock_allowlist() -> None:
+    # The render writes it, so a hand edit on the box must show up as lock drift.
+    from lobes.runtime._lock import lock_keys
+
+    assert "DECIDER_SERVED_NAME" in lock_keys()

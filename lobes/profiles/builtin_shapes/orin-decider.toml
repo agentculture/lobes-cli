@@ -30,9 +30,10 @@ hosts = ["embedder", "reranker", "decider"]
 lanes = ["gemma2-embed"]
 
 [lane_knobs.gemma2-embed]
-# Same as orin-embed: MEASURED 4.69 GiB resident.
-mem_limit = "6g"
-tested_on = "jetson-agx-orin 2026-10-07"
+# Same as orin-embed (see its comment): 8g, the value the Orin has run since
+# 2026-10-09; the lane grows past 6g in service. Independent of the decider.
+mem_limit = "8g"
+tested_on = "jetson-agx-orin 2026-12-18"
 
 [decider_domains.general]
 backend = "clef-vllm"

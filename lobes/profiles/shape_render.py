@@ -256,6 +256,13 @@ DECIDER_DOMAIN_MODELS_KEY = "DECIDER_DOMAIN_MODELS"
 # each domain's fingerprint `max_model_len` reported the catalog's native
 # ceiling (lobes.roles.decider_domain_contexts reads it).
 DECIDER_DOMAIN_CONTEXTS_KEY = "DECIDER_DOMAIN_CONTEXTS"
+# The role-level `decider` advert's model (lobes.gateway._config reads it; it
+# falls back to the catalog's decider, Clef W4A16, when unset). Rendered from
+# the domain the gateway treats as the decider backend -- `general`, else the
+# first declared domain -- so a shape serving another checkpoint does not
+# advertise Clef at the role level (found live on orin-decider-nemotron,
+# 2026-12-18). Path-routed only: it never appears on /v1/models.
+DECIDER_SERVED_NAME_KEY = "DECIDER_SERVED_NAME"
 #: DECLARED (#108): a 27B decision checkpoint's load on a unified-memory board.
 # Declared load window (900s) PLUS the lane-safety boot hold's maximum (180s:
 # LOBES_BOOT_DELAY_S 120 + an unlisted lane's len(order) x stagger, <= 60), so
@@ -304,7 +311,9 @@ def _decider_served_context(spec: Mapping[str, str]) -> int:
 
 def decider_domains_env(shape: Shape, profile: Profile) -> dict[str, str]:
     """``DECIDER_DOMAINS`` (``general=http://decider-general:8000,...``),
-    ``DECIDER_DOMAIN_MODELS`` (``general=<model[@revision]>,...``) and — only
+    ``DECIDER_DOMAIN_MODELS`` (``general=<model[@revision]>,...``),
+    ``DECIDER_SERVED_NAME`` (the ``general`` domain's model, else the first
+    domain's) and — only
     when some domain declares ``max_model_len`` — ``DECIDER_DOMAIN_CONTEXTS``
     (``general=16384,...``), or ``{}``."""
     domains = hosted_decider_domains(shape, profile)
@@ -314,7 +323,12 @@ def decider_domains_env(shape: Shape, profile: Profile) -> dict[str, str]:
     models = ",".join(
         f"{domain}={_decider_checkpoint(shape.decider_domains[domain])}" for domain in domains
     )
-    env = {DECIDER_DOMAINS_KEY: value, DECIDER_DOMAIN_MODELS_KEY: models}
+    backend_domain = "general" if "general" in domains else domains[0]
+    env = {
+        DECIDER_DOMAINS_KEY: value,
+        DECIDER_DOMAIN_MODELS_KEY: models,
+        DECIDER_SERVED_NAME_KEY: shape.decider_domains[backend_domain]["model"],
+    }
     contexts = ",".join(
         f"{domain}={_decider_served_context(shape.decider_domains[domain])}"
         for domain in domains

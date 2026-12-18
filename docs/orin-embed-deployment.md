@@ -27,7 +27,7 @@
 |---|---|---|
 | `embedder` | role (unchanged) | Qwen3-Embedding-0.6B, util 0.06, 5.24 GiB |
 | `reranker` | role (unchanged) | Qwen3-Reranker-0.6B, util 0.06, 5.34 GiB in the acceptance sample |
-| `gemma2-embed` | **lane** | [EmbeddingGemma 2](embeddinggemma-2.md): text, code, image, video, audio; 768-d, MRL 128/256/512/768; Sentence-Transformers sidecar; 4.69 GiB (`mem_limit` 6g) |
+| `gemma2-embed` | **lane** | [EmbeddingGemma 2](embeddinggemma-2.md): text, code, image, video, audio; 768-d, MRL 128/256/512/768; Sentence-Transformers sidecar; 4.69 GiB at boot, ~8 GB in service (`mem_limit` 8g) |
 
 It hosts no associate, cortex, senses or hand. A **lane** is addressed by its
 own name and is not a Colleague role (the ten-role contract is untouched; see

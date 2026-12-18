@@ -195,10 +195,12 @@ read per question), container peak 22.19 GiB
 callers' own cases it matched or beat Clef. It never answers `unclear`,
 and it missed all four mail-abuse windows, so re-tune thresholds per domain
 (`docs/evidence/2026-12-17-live-nemotron-decision-8b-orin.txt`;
-agentculture/irc-lens#104). It has been serving since 2026-12-17 from a plain
-`docker run`. The render itself is DECLARED/UNVALIDATED until it is booted
-from this shape (#108). `orin-decider` is its rollback, by the same procedure as
-below.
+agentculture/irc-lens#104). It served from a plain `docker run` from
+2026-12-17, and from this shape's render since 2026-12-18, MEASURED live: the
+same probe set scored top-1 0.9019 through the mesh, 99.52% top-1 agreement
+with the plain run, KL mean 7e-05
+(`docs/evidence/2026-12-18-accept-orin-decider-nemotron.txt`). `orin-decider`
+is its rollback, by the same procedure as below.
 
 ### Rollback
 
