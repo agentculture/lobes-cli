@@ -30,6 +30,10 @@ UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened
 | 15:27:12 | Base answers done: 148 rows, 0 errors. Live decider: 0 requests in the last 15 min, restarts 0; lowest available memory 7.8 GB; the guard never fired. The base answers genuine on all 92 new windows (mean 0.86, lowest 0.60) and allow on all 56 critical lines (mean 1.00, lowest 0.99). |
 | 15:27:28 | Orin: spike lane stopped; candidate rows and base answers deleted from the Orin (kept on the workstation). |
 | 15:28 | v4 rows labelled: v3's base answers plus the 148 new ones. All 1113 + 135 v3 rows equal v3's `train.jsonl` and `val.jsonl` rows; all 1616 rows (train, val, test) pass AutoModel's `records.validate_record` (section 3). |
+| 15:27:56 | Data and config copied to spark2 `~/dec8b-lora/work-v4` (private, mode 700); hashes match section 3. |
+| 15:27:58 | GLM traffic check: 0 requests in the prior 60 min on spark2 and spark; an opencode process open but idle. |
+| 15:28:07-08 | GLM stopped: spark2 rank 0, then spark rank 1 (`docker stop`). spark2 109 GiB available. |
+| 15:28:08 | Training started: container `dec8b-train-v4`, same image and checkpoint as v1-v3. |
 
 ## 1. What v4 changes, and why
 
