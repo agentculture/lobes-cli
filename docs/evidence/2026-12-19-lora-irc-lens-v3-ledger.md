@@ -30,7 +30,7 @@ UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened
 | 08:30:25 | GLM traffic check: 0 requests in the prior 60 min on spark2 and spark; an opencode process open but idle. |
 | 08:30:35-36 | GLM stopped: spark2 rank 0, then spark rank 1 (`docker stop`). spark2 110 GiB available. |
 | 08:30:37 | Training started: container `dec8b-train-v3`, same image and checkpoint as v1 and v2. |
-| 08:31:03 | 72 optimizer steps planned (1 epoch, batch 16). |
+| 08:31:08 | 72 optimizer steps planned (1 epoch, batch 16). |
 | 08:46:19 | Training finished, exit 0, 15.7 min. `LOWEST_VAL` = step 30 (132/135, NLL 0.244). Recipe test on the 220 held-out generated windows (BF16): accuracy 0.995, NLL 0.196, ECE 0.171 (section 4). |
 | 08:46:26 | GLM started again: `docker start` on spark (rank 1) and spark2 (rank 0) together. |
 | 08:46:40 | Step-30 adapter converted for vLLM (keys `encoder.layers` renamed to `model.layers`, 476 tensors byte-identical; config identical to v2's); copied to the workstation and the Orin (`~/dec8b-lora/adapters/irc-v3`); hashes match (section 5). |
