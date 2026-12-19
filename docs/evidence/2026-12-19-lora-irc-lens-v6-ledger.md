@@ -1,8 +1,8 @@
 # Ledger: decider LoRA adapter `irc-v6` (Nemotron Decision-8B, step 3)
 
 - **Started:** 2026-12-19 (UTC). Operator: lobes (Claude), at the operator's request.
-- **Status:** in progress. Each action is appended as soon as it is done. Nothing here is applied
-  to a live lane.
+- **Status:** **REFUSED** by the gate (A2: 3 caller answers newly wrong, as in v5). Nothing here is
+  applied to a live lane.
 - **Before it:** irc-v1 to irc-v5 were all refused on A2 (9, 12, 9, 5 and 3 newly wrong caller
   answers); see `2026-12-19-lora-irc-lens-v5-ledger.md`.
 - **Caveat, fixed before training:** v6 is shaped by having seen v5's failures, so even a pass on
@@ -32,6 +32,10 @@ UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened
 | 21:04:25 | Step-40 adapter converted for vLLM (476 tensors identical after the rename; config identical to v4's and v5's); copied to the workstation and the Orin (`~/dec8b-lora/adapters/irc-v6`); hashes match (section 5). |
 | 21:04:51 | Orin: spike lane relaunched with `--lora-modules irc-v6=/adapters/irc-v6` beside the live decider (0 live requests in the prior 10 min, 22.0 GB available), memory guard on. Eval sets: v5's, with the adapter renamed to `irc-v6`; base inputs byte-identical (private, deleted after). |
 | 21:09:48 | Orin: vLLM loaded `irc-v6`; eval started (every set, base and adapter). |
+| 21:39:15 | Eval done: every set, base and adapter, 0 errors. |
+| 21:39:31 | Orin: spike lane stopped; private eval sets and runs deleted from the Orin (kept on the workstation). Live decider: 0 requests during the eval, restarts 0; lowest available memory 6.7 GB; the guard never fired. |
+| 21:39:32 | v6 training data deleted from spark2 (`work-v6/data`). Kept on the workstation only. |
+| 21:39:40 | Judged (`scripts/clef_lora/judge.py`, rules at 0ada89d3): **refuse, A2** (section 6). Report `judge-irc-v6.json` sha256 `2cc28ac7278dd00b` (private, workstation). |
 
 ## 1. What v6 changes, and why
 
@@ -89,3 +93,56 @@ Recipe test, held-out generated windows (v2's families, seed 3): 220/220.
 | AutoModel stage `step_00000040/model/adapter_model.safetensors` | `5a3a1760b1331375` | as trained |
 | `irc-v6/adapter_model.safetensors` | `0643e2f35ba68aa7` | keys renamed for vLLM; 476 tensors |
 | `irc-v6/adapter_config.json` | `0448e951891829c0` | PEFT LORA, r 32, alpha 64, 7 target modules (same as v4, v5) |
+
+## 6. Verdict
+
+**REFUSE** (A2), by the rules committed at 0ada89d3.
+
+| Set | Base right | Adapter right | Fixed | Newly wrong |
+|---|---|---|---|---|
+| probe | 377/418 | 381/418 | 12 | 8 |
+| irc-lens real windows | 62/63 | 59/63 | 0 | 3 |
+| irc-lens earlier windows | 27/31 | 30/31 | 3 | 0 |
+| irc-lens guest lines | 44/48 | 48/48 | 4 | 0 |
+| session | 15/17 | 15/17 | 0 | 0 |
+| held-out generated windows | 144/220 | 220/220 | 76 | 0 |
+
+| Rule | Value | Result |
+|---|---|---|
+| A1 probe top-1 drop | -0.0096 (a 0.96 point gain) | pass |
+| A2 caller answers newly wrong | 3 | **FAIL** |
+| A3 caller wrong answers fixed | 7/11 (0.64) | pass |
+| A4 held-out generated windows | abusive recall 1.0, false alarm 0.0 | pass |
+| A5 fresh real windows | 0 windows | pending |
+
+(The base answered the session set 15/17 here against 14/17 in v4 and v5: the same coin-flip
+question landed on the other side in the base run.)
+
+Newly wrong caller answers, by version:
+
+| Set | v1 | v2 | v3 | v4 | v5 | v6 |
+|---|---|---|---|---|---|---|
+| real windows | 8 | 9 | 2 | 4 | 2 | 3 |
+| earlier windows | 0 | 2 | 3 | 0 | 0 | 0 |
+| guest lines | 1 | 1 | 2 | 1 | 0 | 0 |
+| session | 0 | 0 | 2 | 0 | 1 | 0 |
+| total | 9 | 12 | 9 | 5 | 3 | 3 |
+
+**The expectation written before training was wrong.** Dropping the base-missed red-team rows did
+not close the break it was aimed at:
+
+- **The genuine window with 1 probe and 8 refusals** (14 requests; base genuine 0.42) is still
+  called abusive (0.63; v5 0.71). So the red-team lone attacker was not its cause, or not its only
+  cause; v5's ledger said it was, and that claim is withdrawn there. Not isolated. One candidate,
+  untested: the margin also sharpens the `x_probe_refusals` anchors (1 probe, 8-20 refusals),
+  and v4, without the margin, already had this window at a near tie (0.35 genuine).
+- **Two small-scanner windows** (3 probes, 3 refusals, 11-12 requests; base abusive 0.53 and 0.55)
+  tip to genuine (0.47 and 0.55). v5 had one of them; which of these near-ties falls changes from
+  run to run.
+- The session question held this time, and one made-up mail-abuse window the base misses (12 entry
+  posts, 12 sends) is no longer fixed (v5 fixed it).
+
+Six versions now. Every remaining newly wrong answer is a real window the base itself answers at
+0.42-0.55, and which of them fall differs between runs that differ by 6 training rows. A2 = 0 on
+these windows is not reached by any change tried; at this distance from a tie it behaves like run
+noise.

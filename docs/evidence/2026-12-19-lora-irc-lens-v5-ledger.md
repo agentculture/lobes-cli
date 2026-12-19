@@ -151,11 +151,10 @@ What is still wrong, or newly wrong:
   abusive at 0.51; v4 flattened it (0.33), v5 tips it to genuine (0.47 genuine, 0.39 abusive). A
   margin on the synthetic anchors does not reach a real window whose own base answer is a near-tie.
 - **One genuine window with 1 probe and 8 refusals** (14 requests, 0 sources). The base calls it
-  genuine at 0.43 (abusive 0.31); v5 calls it abusive at 0.71. This is the red-team lesson
-  leaking: the lone attacker the base missed (1 probe, 30 refusals) and its 5 jittered copies were
-  taught abusive with the gold label, and this genuine window has the same shape at a smaller size.
-  It is the same failure as v1 and v2: a hard label at a boundary the base sits on moves its
-  neighbours.
+  genuine at 0.43 (abusive 0.31); v5 calls it abusive at 0.71. The explanation first written
+  here, that the base-missed red-team lone attacker (taught abusive with the gold label) leaked
+  into it, is **withdrawn**: irc-v6 dropped those rows and the window is still abusive (0.63);
+  see `2026-12-19-lora-irc-lens-v6-ledger.md`, section 6. Cause not isolated.
 - **One session question** (whether the zero-shot answer is good enough): the base says false at
   0.79; v5 says true at 0.58 (v4 was 0.53 false, nearly flipped).
 - **Probe set:** A1 passes, but v5 gives back v4's gain (v4 +3.1 points; v5 -0.24 points, 17 newly
