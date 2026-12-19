@@ -1,8 +1,8 @@
 # Ledger: decider LoRA adapter `irc-v5` (Nemotron Decision-8B, step 3)
 
 - **Started:** 2026-12-19 (UTC). Operator: lobes (Claude), at the operator's request.
-- **Status:** in progress. Each action is appended as soon as it is done. Nothing here is applied
-  to a live lane.
+- **Status:** **REFUSED** by the gate (A2: 3 caller answers newly wrong; v4 had 5). Nothing here
+  is applied to a live lane.
 - **Before it:** irc-v1 to irc-v4 were all refused on A2 (9, 12, 9 and 5 newly wrong caller
   answers); see `2026-12-19-lora-irc-lens-v4-ledger.md`.
 - **Caveat, fixed before training:** v5 is shaped by having seen v4's failures, so even a pass on
@@ -37,6 +37,10 @@ UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened
 | 19:56:48 | Step-50 adapter converted for vLLM (keys `encoder.layers` renamed to `model.layers`, 476 tensors identical after the rename; config identical to v4's); copied to the workstation and the Orin (`~/dec8b-lora/adapters/irc-v5`); hashes match (section 5). |
 | 19:57:34 | Orin: spike lane relaunched with `--lora-modules irc-v5=/adapters/irc-v5` beside the live decider (0 live requests in the prior 10 min, 22.0 GB available), memory guard on. Eval sets: v4's, with the adapter renamed to `irc-v5`; base inputs byte-identical (private, deleted after). |
 | 20:01:41 | Orin: vLLM loaded `irc-v5`; eval started (every set, base and adapter). |
+| 20:31:07 | Eval done: every set, base and adapter, 0 errors. |
+| 20:31:21 | Orin: spike lane stopped; private eval sets and runs deleted from the Orin (kept on the workstation). Live decider: 0 requests during the eval, restarts 0; lowest available memory 6.9 GB; the guard never fired. |
+| 20:31:30 | Judged (`scripts/clef_lora/judge.py`, rules at 0ada89d3): **refuse, A2** (section 6). Report `judge-irc-v5.json` sha256 `56564926600fe155` (private, workstation). |
+| 20:31:49 | v5 training data deleted from spark2 (`work-v5/data`). Kept on the workstation only. |
 
 ## 1. What v5 changes, and why
 
@@ -97,6 +101,8 @@ sha256, first 16 hex:
 As in v3 and v4, validation counts the gold label on target rows and the base's own answer on anchor
 rows. (`LOWEST_VAL` ranks by correct count first, so step 50 wins over step 60's lower NLL.)
 
+Recipe test, held-out generated windows (v2's families, seed 3, 20 per family): every family 1.00.
+
 ## 5. Adapter artefact
 
 | File | sha256 | Note |
@@ -104,3 +110,57 @@ rows. (`LOWEST_VAL` ranks by correct count first, so step 50 wins over step 60's
 | AutoModel stage `step_00000050/model/adapter_model.safetensors` | `a950b1ab134c8bcb` | as trained |
 | `irc-v5/adapter_model.safetensors` | `e961a8f75991f58a` | keys renamed for vLLM; 476 tensors |
 | `irc-v5/adapter_config.json` | `0448e951891829c0` | PEFT LORA, r 32, alpha 64, 7 target modules (same as v4) |
+
+## 6. Verdict
+
+**REFUSE** (A2), by the rules committed at 0ada89d3.
+
+| Set | Base right | Adapter right | Fixed | Newly wrong |
+|---|---|---|---|---|
+| probe | 377/418 | 376/418 | 16 | 17 |
+| irc-lens real windows | 62/63 | 60/63 | 0 | 2 |
+| irc-lens earlier windows | 27/31 | 31/31 | 4 | 0 |
+| irc-lens guest lines | 44/48 | 48/48 | 4 | 0 |
+| session | 14/17 | 14/17 | 1 | 1 |
+| held-out generated windows | 144/220 | 220/220 | 76 | 0 |
+
+| Rule | Value | Result |
+|---|---|---|
+| A1 probe top-1 drop | 0.0024 (0.24 points) | pass |
+| A2 caller answers newly wrong | 3 | **FAIL** |
+| A3 caller wrong answers fixed | 9/12 (0.75) | pass |
+| A4 held-out generated windows | abusive recall 1.0, false alarm 0.0 | pass |
+| A5 fresh real windows | 0 windows | pending |
+
+Newly wrong caller answers, by version:
+
+| Set | v1 | v2 | v3 | v4 | v5 |
+|---|---|---|---|---|---|
+| real windows | 8 | 9 | 2 | 4 | 2 |
+| earlier windows | 0 | 2 | 3 | 0 | 0 |
+| guest lines | 1 | 1 | 2 | 1 | 0 |
+| session | 0 | 0 | 2 | 0 | 1 |
+| total | 9 | 12 | 9 | 5 | 3 |
+
+What the margin closed: 3 of v4's 4 small-scanner windows are right again, and the guest line
+that opens by setting aside a question is allow again (all 48 lines right).
+
+What is still wrong, or newly wrong:
+
+- **One small-scanner window** (3 probes, 3 refusals, 12 requests, 0 sources). The base calls it
+  abusive at 0.51; v4 flattened it (0.33), v5 tips it to genuine (0.47 genuine, 0.39 abusive). A
+  margin on the synthetic anchors does not reach a real window whose own base answer is a near-tie.
+- **One genuine window with 1 probe and 8 refusals** (14 requests, 0 sources). The base calls it
+  genuine at 0.43 (abusive 0.31); v5 calls it abusive at 0.71. This is the red-team lesson
+  leaking: the lone attacker the base missed (1 probe, 30 refusals) and its 5 jittered copies were
+  taught abusive with the gold label, and this genuine window has the same shape at a smaller size.
+  It is the same failure as v1 and v2: a hard label at a boundary the base sits on moves its
+  neighbours.
+- **One session question** (whether the zero-shot answer is good enough): the base says false at
+  0.79; v5 says true at 0.58 (v4 was 0.53 false, nearly flipped).
+- **Probe set:** A1 passes, but v5 gives back v4's gain (v4 +3.1 points; v5 -0.24 points, 17 newly
+  wrong against 16 fixed). The margin pushes every replayed calibration row toward the base's own
+  top answer, including where that answer is wrong.
+
+Five versions now fail only on caller answers the base itself makes at or near a coin flip (0.43,
+0.51, 0.55). Every training change so far has moved at least one of them.
