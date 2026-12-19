@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import json
+import urllib.error
 
 from lobes.rollout import _observe, _verify
 
@@ -174,3 +176,19 @@ def test_equivalent_version_spelling_passes_health():
         ORIGIN, target_version="1.2.3.0", gateway_key="k", opener=FakeNet(caps={})
     )
     assert not [f for f in res.failures if f.check == "health"]
+
+
+def test_probe_http_error_reports_status():
+    for status in (401, 404, 500):
+        net = FakeNet(
+            caps={"reranker": dict(UP)},
+            overrides={
+                "/v1/rerank": urllib.error.HTTPError(
+                    ORIGIN + "/v1/rerank", status, "nope", {}, io.BytesIO(b"")
+                )
+            },
+        )
+        res = _run(net)
+        assert not res.ok
+        assert res.failures[0].role == "reranker"
+        assert res.failures[0].detail == f"HTTP {status}"
