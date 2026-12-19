@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# lobes step 3 v3: irc-lens threat windows + guest lines + calibration replay; base-anchored soft labels (from nemotron_decision_soc_triage_lora.yaml @1c4e1192f6)
+# lobes step 3 v4 (v3 + anchors for small sign-in windows and critical guest lines): irc-lens threat windows + guest lines + calibration replay; base-anchored soft labels (from nemotron_decision_soc_triage_lora.yaml @1c4e1192f6)
 # LoRA post-training of a Nemotron 3.5 Decision checkpoint on fictional SOC alert triage
 # (choice, yes/no and ordinal-score questions; each question of an alert is read on its own).
 #
@@ -30,7 +30,7 @@ recipe: nemo_automodel.recipes.decision.train_nemotron_decision.TrainNemotronDec
 
 mode: train            # eval | train
 seed: 101
-output_dir: /work/runs/irc-lens-v3
+output_dir: /work/runs/irc-lens-v4
 init_from: null        # a published stage of the same base and method, e.g. runs/.../LOWEST_VAL
 
 dist_env:
@@ -103,7 +103,7 @@ loss:
   label_smoothing: 0.1         # v2: keeps answers off 1.0 (v1 ran 0.0 and saturated)
   brier_weight: 0.0
   ordinal_weight: 0.0
-  soft_label_kl_weight: 0.0    # v3 uses this: 0: soft labels replace the gold target; > 0: CE(gold) + weight * KL(soft || p)
+  soft_label_kl_weight: 0.0    # v3 and v4 use this: 0: soft labels replace the gold target; > 0: CE(gold) + weight * KL(soft || p)
   soft_label_gold_mask: false  # true: ignore soft labels whose top option is not the gold answer
 
 ci:
