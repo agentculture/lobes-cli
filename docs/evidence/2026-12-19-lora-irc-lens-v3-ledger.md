@@ -30,6 +30,11 @@ UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened
 | 08:30:25 | GLM traffic check: 0 requests in the prior 60 min on spark2 and spark; an opencode process open but idle. |
 | 08:30:35-36 | GLM stopped: spark2 rank 0, then spark rank 1 (`docker stop`). spark2 110 GiB available. |
 | 08:30:37 | Training started: container `dec8b-train-v3`, same image and checkpoint as v1 and v2. |
+| 08:31:03 | 72 optimizer steps planned (1 epoch, batch 16). |
+| 08:46:19 | Training finished, exit 0, 15.7 min. `LOWEST_VAL` = step 30 (132/135, NLL 0.244). Recipe test on the 220 held-out generated windows (BF16): accuracy 0.995, NLL 0.196, ECE 0.171 (section 4). |
+| 08:46:26 | GLM started again: `docker start` on spark (rank 1) and spark2 (rank 0) together. |
+| 08:46:40 | Step-30 adapter converted for vLLM (keys `encoder.layers` renamed to `model.layers`, 476 tensors byte-identical; config identical to v2's); copied to the workstation and the Orin (`~/dec8b-lora/adapters/irc-v3`); hashes match (section 5). |
+| 08:47:19 | Orin: spike lane relaunched with `--lora-modules irc-v3=/adapters/irc-v3` beside the live decider (0 live requests in the prior 10 min, 21 GB available), memory guard on. Eval sets (v2's, with the adapter renamed) copied to `~/dec8b-eval` (private, deleted after). |
 
 ## 1. What v3 changes, and why
 
@@ -79,3 +84,32 @@ Training questions by target (train split):
 
 So 212 questions carry a hard gold label; every other question asks the adapter to keep the base's
 own distribution.
+
+## 4. Training run (spark2, GB10)
+
+| Step | Validation correct (of 135) | NLL | Note |
+|---|---|---|---|
+| 0 | 107 (0.793) | 0.902 | base |
+| 10 | 126 | 0.333 | |
+| 20 | 130 | 0.216 | |
+| 30 | 132 (0.978) | 0.244 | **selected** (`LOWEST_VAL`) |
+| 40 | 130 | 0.176 | |
+| 50 | 129 | 0.244 | |
+| 60 | 131 | 0.232 | |
+| 70 | 131 | 0.215 | |
+| 72 | 131 | 0.212 | last step |
+
+Validation here counts the gold label on target rows and the base's own answer on anchor rows, so
+the base's step 0 is below 1.0 only on the targets it misses. The NLL stays near 0.2 because the
+anchor targets are themselves uncertain (about 0.4-0.9).
+
+Recipe test, held-out generated windows (v2's families, seed 3, 20 per family): every family 1.00
+except `g_busy` 0.95.
+
+## 5. Adapter artefact
+
+| File | sha256 | Note |
+|---|---|---|
+| AutoModel stage `step_00000030/model/adapter_model.safetensors` | `c6744df61a9e3fdf` | as trained |
+| `irc-v3/adapter_model.safetensors` | `0283bf0054ac8f8c` | keys renamed for vLLM; 476 tensors |
+| `irc-v3/adapter_config.json` | `0448e951891829c0` | PEFT LORA, r 32, alpha 64, 7 target modules (same as v2) |
