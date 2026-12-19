@@ -21,6 +21,7 @@ UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened
 | 08:08 | v3 generator written (`scripts/clef_lora/make_data.py`, two stages: `candidates`, then `label` from the base's answers). Candidates generated with irc-lens main 592ea2c: 1113 train rows (360 anchor windows, 240 target windows, 113 guest lines, 400 calibration replay), 135 validation rows. The A4 held-out set and the recipe test set are byte-identical to v2's (`cdae70405c1d02a5`, `891aa6929e2a769e`). |
 | 08:08:32 | Orin: spike lane `dec8b-lora` relaunched beside the live decider (0 live requests in the prior 10 min, 21 GB available), memory guard on. Candidate rows copied to `~/dec8b-eval` (private, deleted after). |
 | 08:10 | Config: `output_dir` `irc-lens-v3`; otherwise v2's (1 epoch, smoothing 0.1, `soft_label_kl_weight` 0). |
+| 08:12:54 | Orin: vLLM ready (08:12:48, lowest available memory 7.9 GB at load); base answers started on the 135 validation rows, then the 1113 training rows (served name `clef`, no adapter). |
 
 ## 1. What v3 changes, and why
 
