@@ -26,6 +26,12 @@ UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened
 | 20:45:34 | Training data copied to spark2 (`~/dec8b-lora/work-v6`); hashes match (section 3). GLM traffic check: 0 requests in the prior 60 min on spark2 and spark. |
 | 20:45:41-42 | GLM stopped: spark2 rank 0, then spark rank 1 (`docker stop`). spark2 110 GiB available. |
 | 20:45:42 | Training started: container `dec8b-train-v6`, image `dec8b-automodel:1c4e1192f6`, v5's command. |
+| 21:04:12 | Training done (87 steps, 1 epoch). `LOWEST_VAL` selected step 40: 186/188 (0.989), NLL 0.145 (section 4). |
+| 21:04:17 | GLM started again: `docker start` on spark (rank 1) and spark2 (rank 0) together. |
+| 21:05:59 | GLM serving again (spark2 log; `/health` 200). **GLM downtime 20:45:41-21:05:59, about 20.3 min.** |
+| 21:04:25 | Step-40 adapter converted for vLLM (476 tensors identical after the rename; config identical to v4's and v5's); copied to the workstation and the Orin (`~/dec8b-lora/adapters/irc-v6`); hashes match (section 5). |
+| 21:04:51 | Orin: spike lane relaunched with `--lora-modules irc-v6=/adapters/irc-v6` beside the live decider (0 live requests in the prior 10 min, 22.0 GB available), memory guard on. Eval sets: v5's, with the adapter renamed to `irc-v6`; base inputs byte-identical (private, deleted after). |
+| 21:09:48 | Orin: vLLM loaded `irc-v6`; eval started (every set, base and adapter). |
 
 ## 1. What v6 changes, and why
 
@@ -57,3 +63,29 @@ sha256, first 16 hex:
 | `val.jsonl` | 188 | ce1cddd2667000fe |
 | `test.jsonl` (same as v2-v5) | 220 | 891aa6929e2a769e |
 | `synth-heldout.jsonl` (gate A4, same as v2-v5) | 220 | cdae70405c1d02a5 |
+
+## 4. Training run (spark2, GB10)
+
+| Step | Validation correct (of 188) | NLL | Note |
+|---|---|---|---|
+| 0 | 160 (0.851) | 0.668 | base |
+| 10 | 175 | 0.278 | |
+| 20 | 173 | 0.272 | |
+| 30 | 176 | 0.226 | |
+| 40 | 186 (0.989) | 0.145 | **selected** (`LOWEST_VAL`) |
+| 50 | 185 | 0.144 | |
+| 60 | 181 | 0.168 | |
+| 70 | 185 | 0.123 | |
+| 80 | 185 | 0.133 | |
+| 87 | 185 | 0.133 | last step |
+
+Removing 6 training rows changes every later batch, so this run does not track v5's step by step.
+Recipe test, held-out generated windows (v2's families, seed 3): 220/220.
+
+## 5. Adapter artefact
+
+| File | sha256 | Note |
+|---|---|---|
+| AutoModel stage `step_00000040/model/adapter_model.safetensors` | `5a3a1760b1331375` | as trained |
+| `irc-v6/adapter_model.safetensors` | `0643e2f35ba68aa7` | keys renamed for vLLM; 476 tensors |
+| `irc-v6/adapter_config.json` | `0448e951891829c0` | PEFT LORA, r 32, alpha 64, 7 target modules (same as v4, v5) |
