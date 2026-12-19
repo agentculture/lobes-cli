@@ -21,6 +21,11 @@ UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened
 | ~05:5x | AutoModel @1c4e1192f6 checked: `DecisionLossConfig.label_smoothing` exists (v1 ran 0.0); per-record `soft_labels` are also supported, not used. |
 | ~06:00 | Gate A5 written (`lobes/decider_adapter.py`, `FRESH_RULES`; 14 tests pass); `judge.py` loads the fresh set when present. |
 | 06:02:59 | v2 data generated (section 3). |
+| 06:04:40 | Pre-registration committed and pushed (0ada89d3): gate A5, v2 generator, v2 config, this ledger. No v2 training had run. |
+| 06:05:10 | `output_dir` set to `irc-lens-v2` (path only; config re-hashed in section 3). All 1284 rows validated with AutoModel's `records.validate_record` (0 invalid); data and config copied to spark2 `~/dec8b-lora/work-v2` (private, mode 700); hashes match. |
+| 06:05:20 | GLM traffic check: 0 requests in the prior 60 min on spark2 and spark; an opencode process open but idle. |
+| 06:05:27-30 | GLM stopped: spark2 rank 0, then spark rank 1 (`docker stop`). spark2 102 GiB free. |
+| 06:05:31 | Training started: container `dec8b-train-v2`, same image and checkpoint as v1. |
 
 ## 1. What v2 changes, and why
 
@@ -62,7 +67,7 @@ prompt (private). sha256, first 16 hex:
 | File | Rows | sha256 |
 |---|---|---|
 | `make_data.py` | | 8520d70db8c24c1b |
-| `irc_lens_lora.yaml` | | 8f3aced3d2b2245c |
+| `irc_lens_lora.yaml` (output_dir irc-lens-v2) | | 47d8ae55dcd50314 |
 | `train.jsonl` | 953 (440 windows, 400 calibration replay, 113 guest lines) | bb810dbeefb906f2 |
 | `val.jsonl` | 111 | 39b5021089ceb297 |
 | `test.jsonl` (the held-out windows as recipe rows) | 220 | 891aa6929e2a769e |
