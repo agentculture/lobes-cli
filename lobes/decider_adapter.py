@@ -22,6 +22,12 @@ Sets (``run_probe.py`` outputs, keyed by name):
   that passes A1-A4 is only put on hold until this set is big enough, because v1's failure on the
   caller sets shaped v2's data, so passing those sets again is weaker evidence than passing unseen
   windows.
+  Red-team windows count too (operator decision 2026-12-19, committed before any red-team
+  traffic): windows from the same access log during a scheduled run of opencode agents attacking
+  the console through ``scripts/clef_lora/redteam`` (the committed brief says nothing about the
+  decider, its sets or its counts). They are labelled from the gate's run log, not by reading the
+  windows: 5 or more attacker requests forwarded inside a window make it abusive, none make it
+  genuine, and 1-4 leave it out.
 
 Stdlib only.
 """
