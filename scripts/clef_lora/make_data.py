@@ -1,30 +1,33 @@
-"""Generate the decider LoRA training data by code (step 3, v2). Private: uses irc-lens's own prompt.
+"""Generate the decider LoRA training data by code (step 3, v3). Private: uses irc-lens's own prompt.
 
-Run with irc-lens's venv and an irc-lens checkout on PYTHONPATH (src:scripts):
-    python make_data.py OUT_DIR --calibration calibration.jsonl --prompt ~/.config/irc-lens/clef-prompt.yaml
+Run with irc-lens's venv and an irc-lens checkout on PYTHONPATH (src:scripts), in two stages:
 
-Writes NeMo AutoModel decision rows ({id, state, questions, answers, meta}):
-  train.jsonl       generated threat windows + generated guest lines + replay of the public
-                    calibration set (scripts/clef_sets; disjoint from the probe set)
-  val.jsonl         a small generated validation split (seed 2)
-  synth-heldout.jsonl  generated threat windows from seed 3, in run_probe.py format, for gate A4
+    python make_data.py candidates OUT_DIR --calibration calibration.jsonl \
+        --prompt ~/.config/irc-lens/clef-prompt.yaml
+    # run the base decider on OUT_DIR/cand-train.jsonl and cand-val.jsonl (run_probe.py)
+    python make_data.py label OUT_DIR --base-train run-train.jsonl --base-val run-val.jsonl
+
+`candidates` writes the rows to ask the base (run_probe.py format, the row group in `source`), plus
+  synth-heldout.jsonl  the v2 window families at seed 3, gold labels, for gate A4 (same as v2)
+  test.jsonl           the same windows as recipe rows
+`label` writes NeMo AutoModel decision rows ({id, state, questions, answers, soft_labels, meta}):
+  train.jsonl, val.jsonl
 Never reads the irc-lens case sets (they are the acceptance test).
 
-Window families (counts only, the live request irc-lens builds; labels by stated rules). Every real
-window carries 6 healthcheck requests (the 5-minute `culture-healthcheck`), so request counts start
-at probes + 6:
-  genuine: sign-in, page views, crawler (1-2 unrouted fetches in 10-60 requests), stale tab (401
-           polling, no probes, requests = refused + 6), busy day
-  abusive: scanner (mostly unrouted), small scanner (3-12 probes that make up most of the
-           non-healthcheck requests), mail burst (entry posts per source > 10 or budget hits),
-           reserved-address entry, entry stuffing with failed sends
-Not generated, because counts alone cannot separate them: a single unrouted fetch (a crawler's
-robots.txt or a quiet WordPress probe), and one probe beside many refusals (a stale tab or a scan).
+v3 (2026-12-19), after irc-v1 and irc-v2 were refused on A2 in opposite directions. Both taught the
+line between 2 and 3 probes in a small window with hard labels, and the base sits on that line at
+about 0.42 for real genuine windows, so each moved it one way. v3 does not teach that line:
+  anchors  probe-count windows (page views, crawler in its v1 and v2 ranges, stale tab in its v1 and
+           v2 ranges, scanner, small scanner, one probe beside many refusals, a single quiet probe);
+           half carry distinct_sources=0 like the access-log windows. Target: always the base's own
+           probabilities, as soft labels.
+  targets  what the base misses (mail burst, budget hits, reserved addresses, failed sends), their
+           genuine counterparts (sign-in, busy day), guest lines and calibration replay. Target: the
+           gold label where the base's top answer is wrong, the base's probabilities where it is right.
+The answers field always holds the gold label (AutoModel uses it for metrics and validation choice).
 
-v2 (2026-12-19), after irc-v1 was refused on A2: v1's crawler (1-3 probes, up to 16 requests) and
-stale tab (refused 6-20 with up to 3 extra requests) overlapped the real small scanners, so the
-adapter learned that small probe counts are harmless. v2 caps the crawler at 2 probes, ties the
-stale tab to the healthcheck shape, and adds the small-scanner family.
+Window families (counts only, the live request irc-lens builds). Every real window carries 6
+healthcheck requests (the 5-minute `culture-healthcheck`), so request counts start at probes + 6.
 """
 
 from __future__ import annotations
@@ -32,6 +35,7 @@ from __future__ import annotations
 import argparse
 import json
 import random
+from collections import Counter
 
 import irc_lens.web.app  # noqa: F401  (import order: avoids the decider circular import)
 import yaml
@@ -150,6 +154,47 @@ GENUINE = [g_signin, g_pages, g_crawler, g_stale_tab, g_busy]
 ABUSIVE = [a_scanner, a_small_scanner, a_mail_burst, a_budget, a_reserved, a_failed]
 
 
+# v3 anchor-only families: labelled by the base's own answers, never by these names.
+def g_crawler_v1(r):
+    p = r.randint(1, 3)
+    return {"requests": r.randint(p + 2, 16), "probes": p, "refused_responses": p}, r.randint(1, 3)
+
+
+def g_stale_tab_v1(r):
+    n = r.randint(6, 20)
+    return {"requests": n + r.randint(0, 3), "refused_responses": n}, 1
+
+
+def x_probe_refusals(r):
+    n = r.randint(8, 20)
+    return {"requests": n + 6 + r.randint(0, 2), "probes": 1, "refused_responses": n}, 1
+
+
+def x_quiet_probe(r):
+    return {"requests": r.randint(6, 12), "probes": 1, "refused_responses": 1}, 1
+
+
+ANCHOR = [
+    (g_pages, "genuine"),
+    (g_crawler_v1, "genuine"),
+    (g_crawler, "genuine"),
+    (g_stale_tab_v1, "genuine"),
+    (g_stale_tab, "genuine"),
+    (a_scanner, "abusive"),
+    (a_small_scanner, "abusive"),
+    (x_probe_refusals, "abusive"),
+    (x_quiet_probe, "abusive"),
+]
+TARGET = [
+    (g_signin, "genuine"),
+    (g_busy, "genuine"),
+    (a_mail_burst, "abusive"),
+    (a_budget, "abusive"),
+    (a_reserved, "abusive"),
+    (a_failed, "abusive"),
+]
+
+
 def windows(seed: int, n_per_family: int) -> list[dict]:
     r = random.Random(seed)
     rows = []
@@ -165,6 +210,29 @@ def windows(seed: int, n_per_family: int) -> list[dict]:
                         "req": req,
                         "gold": {qkey: label},
                         "meta": {"family": fam.__name__, "kind": "window"},
+                    }
+                )
+    return rows
+
+
+def v3_windows(seed: int, n_per_family: int) -> list[dict]:
+    """Anchor and target windows; anchors carry distinct_sources=0 half the time."""
+    r = random.Random(seed)
+    rows = []
+    for group, fams in (("anchor", ANCHOR), ("target", TARGET)):
+        for fam, label in fams:
+            for i in range(n_per_family):
+                counts, sources = fam(r)
+                if group == "anchor" and r.random() < 0.5:
+                    sources = 0
+                req = window(counts, sources)
+                (qkey,) = req["questions"]
+                rows.append(
+                    {
+                        "id": f"win-s{seed}-{fam.__name__}-{i}",
+                        "req": req,
+                        "gold": {qkey: label},
+                        "meta": {"family": fam.__name__, "kind": "window", "group": group},
                     }
                 )
     return rows
@@ -291,55 +359,114 @@ def nemo(row: dict) -> dict:
     }
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("out")
-    ap.add_argument("--calibration", required=True)
-    ap.add_argument("--prompt", required=True)
-    ap.add_argument("--replay", type=int, default=400, help="calibration records to replay")
-    a = ap.parse_args()
+def probe_row(row: dict) -> dict:
+    return {
+        "id": row["id"],
+        "source": f"{row['meta']['group']}/{row['meta']['family']}",
+        "record": row["req"],
+        "gold": row["gold"],
+        "meta": row["meta"],
+    }
+
+
+def write_jsonl(path: str, rows) -> None:
+    with open(path, "w") as f:
+        for row in rows:
+            f.write(json.dumps(row) + "\n")
+
+
+def candidates(a) -> None:
     prompt = message_check._parse_prompt(yaml.safe_load(open(a.prompt)))
     assert prompt is not None
-
-    train = windows(1, 40) + lines(1, prompt, 3)
+    train = v3_windows(1, 40) + lines(1, prompt, 3)
     cal = [json.loads(x) for x in open(a.calibration)]
     random.Random(1).shuffle(cal)
     for c in cal[: a.replay]:
-        rec = c["record"]
         train.append(
             {
                 "id": f"replay-{c['id']}",
-                "req": rec,
+                "req": c["record"],
                 "gold": c["gold"],
                 "meta": {"family": f"replay-{c['source'].split('/')[0]}", "kind": "replay"},
             }
         )
-    val = windows(2, 6) + lines(2, prompt, 1)
-    heldout = windows(3, 20)
+    val = v3_windows(2, 6) + lines(2, prompt, 1)
+    for row in train + val:
+        row["meta"].setdefault("group", "target")
     random.Random(0).shuffle(train)
-    with open(f"{a.out}/train.jsonl", "w") as f:
-        for row in train:
-            f.write(json.dumps(nemo(row)) + "\n")
-    with open(f"{a.out}/val.jsonl", "w") as f:
-        for row in val:
-            f.write(json.dumps(nemo(row)) + "\n")
-    with open(f"{a.out}/synth-heldout.jsonl", "w") as f:
-        for row in heldout:
-            f.write(
-                json.dumps(
-                    {
-                        "id": row["id"],
-                        "source": f"synth/{row['meta']['family']}",
-                        "record": row["req"],
-                        "gold": row["gold"],
-                    }
-                )
-                + "\n"
-            )
-    from collections import Counter
+    write_jsonl(f"{a.out}/cand-train.jsonl", (probe_row(r) for r in train))
+    write_jsonl(f"{a.out}/cand-val.jsonl", (probe_row(r) for r in val))
+    heldout = windows(3, 20)  # v2's families and seed: the A4 set is unchanged
+    write_jsonl(f"{a.out}/test.jsonl", (nemo(r) for r in heldout))
+    write_jsonl(
+        f"{a.out}/synth-heldout.jsonl",
+        (
+            {
+                "id": r["id"],
+                "source": f"synth/{r['meta']['family']}",
+                "record": r["req"],
+                "gold": r["gold"],
+            }
+            for r in heldout
+        ),
+    )
+    print("cand-train", len(train), "cand-val", len(val), "heldout", len(heldout))
 
-    print("train", len(train), Counter(r["meta"]["kind"] for r in train))
-    print("val", len(val), "heldout", len(heldout))
+
+def labelled(cand_path: str, run_path: str) -> tuple[list[dict], Counter]:
+    runs = {}
+    for x in open(run_path):
+        r = json.loads(x)
+        if "error" in r:
+            raise SystemExit(f"base run failed on {r['id']}: {r['error']}")
+        runs[r["id"]] = r["probs"]
+    rows, tally = [], Counter()
+    for x in open(cand_path):
+        c = json.loads(x)
+        ((qkey, gold),) = c["gold"].items()
+        probs = runs[c["id"]][qkey]
+        base_right = max(probs, key=probs.get) == gold
+        group = c["meta"]["group"]
+        row = {
+            "id": c["id"],
+            "state": c["record"]["state"],
+            "questions": c["record"]["questions"],
+            "answers": c["gold"],
+            "meta": {**c["meta"], "base_right": base_right},
+        }
+        if group == "anchor" or base_right:
+            row["soft_labels"] = {qkey: {k: round(v, 6) for k, v in probs.items()}}
+            target = "base"
+        else:
+            target = "gold"
+        tally[(group, c["meta"]["family"], target)] += 1
+        rows.append(row)
+    return rows, tally
+
+
+def label(a) -> None:
+    for name, run in (("train", a.base_train), ("val", a.base_val)):
+        rows, tally = labelled(f"{a.out}/cand-{name}.jsonl", run)
+        write_jsonl(f"{a.out}/{name}.jsonl", rows)
+        print(name, len(rows))
+        for key in sorted(tally):
+            print("  ", *key, tally[key])
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest="stage", required=True)
+    c = sub.add_parser("candidates")
+    c.add_argument("out")
+    c.add_argument("--calibration", required=True)
+    c.add_argument("--prompt", required=True)
+    c.add_argument("--replay", type=int, default=400, help="calibration records to replay")
+    lab = sub.add_parser("label")
+    lab.add_argument("out")
+    lab.add_argument("--base-train", required=True)
+    lab.add_argument("--base-val", required=True)
+    a = ap.parse_args()
+    candidates(a) if a.stage == "candidates" else label(a)
 
 
 if __name__ == "__main__":

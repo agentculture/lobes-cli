@@ -1,0 +1,37 @@
+# Ledger: decider LoRA adapter `irc-v3` (Nemotron Decision-8B, step 3)
+
+- **Started:** 2026-12-19 (UTC). Operator: lobes (Claude), at the operator's request.
+- **Status:** IN PROGRESS. Each action is appended as soon as it is done. Nothing here is applied to
+  a live lane.
+- **Previous:** `irc-v1` and `irc-v2`, both refused by the gate on A2, in opposite directions
+  ([v1](2026-12-18-lora-irc-lens-v1-ledger.md), [v2](2026-12-19-lora-irc-lens-v2-ledger.md)). The
+  base checkpoint, trainer image, recipe, serving lane, gate (A1-A5 at 0ada89d3) and private side
+  are the same and are not repeated here.
+- **Private side:** `culture-dev/clef-irc-lens-cases` (Hugging Face, private). This ledger carries
+  counts, versions and hashes only.
+
+## 0. Action log
+
+UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened.
+
+| Time | Action |
+|---|---|
+| ~08:05 | Operator approved v3 as proposed: train only on what the base gets wrong (mail abuse, guest lines), anchor the probe-count windows with the base's own probabilities as soft labels, base answers from the Orin spike lane, and a GLM outage of about 15 min on spark2 (and spark) for training. |
+| 08:07 | AutoModel @1c4e1192f6 soft labels read (`components/loss/decision.py`): with `soft_label_kl_weight: 0` a record's `soft_labels` replace the one-hot gold target in the cross-entropy and Brier terms; `label_smoothing` still mixes in the uniform distribution, which never changes a record's top option. |
+| 08:08 | v3 generator written (`scripts/clef_lora/make_data.py`, two stages: `candidates`, then `label` from the base's answers). Candidates generated with irc-lens main 592ea2c: 1113 train rows (360 anchor windows, 240 target windows, 113 guest lines, 400 calibration replay), 135 validation rows. The A4 held-out set and the recipe test set are byte-identical to v2's (`cdae70405c1d02a5`, `891aa6929e2a769e`). |
+| 08:08:32 | Orin: spike lane `dec8b-lora` relaunched beside the live decider (0 live requests in the prior 10 min, 21 GB available), memory guard on. Candidate rows copied to `~/dec8b-eval` (private, deleted after). |
+| 08:10 | Config: `output_dir` `irc-lens-v3`; otherwise v2's (1 epoch, smoothing 0.1, `soft_label_kl_weight` 0). |
+
+## 1. What v3 changes, and why
+
+v1 and v2 both moved the line between 2 and 3 probes in a small window, because both taught it with
+hard labels, and the base sits on that line at about 0.42 for real genuine windows. v3 does not
+teach that line at all.
+
+| Row group | Families | Target |
+|---|---|---|
+| anchors (probe-count windows) | page views, crawler (v1 and v2 ranges), stale tab (v1 and v2 ranges), scanner, small scanner, one probe beside many refusals, a single quiet probe | always the base's own probabilities (soft labels); half carry `distinct_sources=0`, like the access-log windows |
+| targets (what the base misses) | mail burst, budget hits, reserved addresses, failed sends; genuine sign-in and busy day (their counterparts); guest lines; calibration replay | the gold label where the base's top answer is wrong, the base's probabilities where it is right |
+
+Same as v2: 1 epoch, label smoothing 0.1, validation every 10 steps, `LOWEST_VAL`. The held-out set
+for A4 is v2's, byte for byte (the v2 families at seed 3).
