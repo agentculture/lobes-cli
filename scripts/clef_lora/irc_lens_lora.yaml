@@ -30,7 +30,7 @@ recipe: nemo_automodel.recipes.decision.train_nemotron_decision.TrainNemotronDec
 
 mode: train            # eval | train
 seed: 101
-output_dir: /work/runs/irc-lens-v5
+output_dir: /work/runs/irc-lens-v6
 init_from: null        # a published stage of the same base and method, e.g. runs/.../LOWEST_VAL
 
 dist_env:
