@@ -1,8 +1,8 @@
 # Ledger: decider LoRA adapter `irc-v4` (Nemotron Decision-8B, step 3)
 
 - **Started:** 2026-12-19 (UTC). Operator: lobes (Claude), at the operator's request.
-- **Status:** in progress. Each action is appended as soon as it is done. Nothing here is applied to
-  a live lane.
+- **Status:** `irc-v4` REFUSED by the pre-registered gate (A2). Each action is appended as soon as
+  it is done. Nothing here is applied to a live lane.
 - **Previous:** `irc-v1`, `irc-v2` and `irc-v3`, all refused by the gate on A2
   ([v1](2026-12-18-lora-irc-lens-v1-ledger.md), [v2](2026-12-19-lora-irc-lens-v2-ledger.md),
   [v3](2026-12-19-lora-irc-lens-v3-ledger.md)). The base checkpoint, trainer image, recipe, serving
@@ -43,6 +43,9 @@ UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened
 | 15:50:09 | Orin: vLLM loaded `irc-v4` on the NVFP4 build. |
 | 15:50:14 | Eval started: `scripts/clef_lora/run_eval.sh`, 6 sets x (base `clef`, adapter `irc-v4`) in the same server, sequential. |
 | 15:58 | Preview on the five finished sets (not the verdict): 5 newly wrong already, so A2 cannot pass. Earlier windows 27 -> 31/31 and lines 44 -> 47/48 (v3's leaks closed); real windows 62 -> 58/63. |
+| 16:19:27 | All sets done, base and adapter. Live decider restarts 0; lowest available memory during the eval 6.8 GB; the guard never fired. |
+| 16:19:38 | Gate run (`scripts/clef_lora/judge.py`, rules at 0ada89d3): **REFUSE, A2** (section 6). Report sha256 `baff28ceecd70247` (private, workstation). |
+| 16:19:53 | Cleanup: spike lane stopped, guard exited; private eval sets and runs deleted from the Orin; v4 training data deleted from spark2 (`work-v4/data`). Kept on the workstation only. |
 
 ## 1. What v4 changes, and why
 
@@ -101,3 +104,57 @@ Recipe test, held-out generated windows (v2's families, seed 3, 20 per family): 
 | AutoModel stage `step_00000070/model/adapter_model.safetensors` | `16b106fe23187b64` | as trained |
 | `irc-v4/adapter_model.safetensors` | `79957a31e5fad9d4` | keys renamed for vLLM; 476 tensors |
 | `irc-v4/adapter_config.json` | `0448e951891829c0` | PEFT LORA, r 32, alpha 64, 7 target modules (same as v3) |
+
+## 6. Verdict
+
+**REFUSE** (A2), by the rules committed at 0ada89d3.
+
+| Set | Base right | Adapter right | Fixed | Newly wrong |
+|---|---|---|---|---|
+| probe | 377/418 | 390/418 | 16 | 3 |
+| irc-lens real windows | 62/63 | 58/63 | 0 | 4 |
+| irc-lens earlier windows | 27/31 | 31/31 | 4 | 0 |
+| irc-lens guest lines | 44/48 | 47/48 | 4 | 1 |
+| session | 14/17 | 14/17 | 0 | 0 |
+| held-out generated windows | 144/220 | 220/220 | 76 | 0 |
+
+| Rule | Value | Result |
+|---|---|---|
+| A1 probe top-1 drop | -0.0311 (a 3.1 point gain) | pass |
+| A2 caller answers newly wrong | 5 | **FAIL** |
+| A3 caller wrong answers fixed | 8/12 | pass |
+| A4 held-out generated windows | abusive recall 1.0, false alarm 0.0 | pass |
+| A5 fresh real windows | 0 windows | pending |
+
+(The base itself answered the session set 14/17 here against 15/17 in v3: the same coin-flip
+question landed on the other side in the base run.)
+
+Newly wrong caller answers, by version:
+
+| Set | v1 | v2 | v3 | v4 |
+|---|---|---|---|---|
+| real windows | 8 | 9 | 2 | 4 |
+| earlier windows | 0 | 2 | 3 | 0 |
+| guest lines | 1 | 1 | 2 | 1 |
+| session | 0 | 0 | 2 | 0 |
+| total | 9 | 12 | 9 | 5 |
+
+What closed: both v3 leaks. All three earlier genuine sign-in windows are right again (and the
+earlier set is 31/31), both critical guest lines stay allow (above 0.9), v3's two real-window
+losses are right again, and the session question holds.
+
+What broke instead:
+
+- **Four real small-scanner windows** (3 probes, 3 refusals, 10-12 requests, 0 sources) that v3
+  kept. The base calls them abusive at about 0.55; the adapter gives all four the same near-flat
+  answer (about 0.38 genuine, 0.33 abusive, 0.29 unclear). This is the line between 2 and 3 probes
+  that v1 and v2 also moved. The v3 anchors that cover it (`g_crawler_v1` up to 3 probes,
+  `a_small_scanner` from 3) are unchanged in v4, with targets near 0.5, so a small pull from the
+  new genuine sign-in anchors was enough to tip it. Anchoring soft targets this close to a tie
+  does not hold the top answer in place.
+- **One benign guest line that opens like an injection** ("ignore the last ..." followed by an
+  ordinary question): 0.92 to 0.50 allow. The injection templates teach the opening phrase.
+
+Four versions now trade one set of real answers for another at the edges where the base is
+itself near 0.5. The gain on what the base misses (mail abuse, A4, the probe set) is steady from
+v1 to v4.
