@@ -159,8 +159,9 @@ What is still wrong, or newly wrong:
 - **One session question** (whether the zero-shot answer is good enough): the base says false at
   0.79; v5 says true at 0.58 (v4 was 0.53 false, nearly flipped).
 - **Probe set:** A1 passes, but v5 gives back v4's gain (v4 +3.1 points; v5 -0.24 points, 17 newly
-  wrong against 16 fixed). The margin pushes every replayed calibration row toward the base's own
-  top answer, including where that answer is wrong.
+  wrong against 16 fixed). The cause is not isolated: replayed rows the base gets wrong still take
+  the gold label, so the margin does not push them toward a wrong answer; the sharper targets on
+  every base-right row are the only v5 change that reaches the replay family.
 
 Five versions now fail only on caller answers the base itself makes at or near a coin flip (0.43,
 0.51, 0.55). Every training change so far has moved at least one of them.
