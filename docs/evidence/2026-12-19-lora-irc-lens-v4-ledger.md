@@ -24,6 +24,12 @@ UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened
 | 15:21 | Candidates generated with irc-lens main 592ea2c: 1231 train rows, 165 validation rows. All 1113 + 135 v3 rows are identical to v3's; new: 80 windows + 38 critical lines (train), 12 windows + 18 critical lines (validation). The A4 held-out set and the recipe test set are byte-identical to v2's and v3's (`cdae70405c1d02a5`, `891aa6929e2a769e`). |
 | 15:21:52 | Config: `output_dir` `irc-lens-v4`; otherwise v3's (1 epoch, smoothing 0.1, `soft_label_kl_weight` 0). |
 | 15:22 | Plan fixed before any base answer or training (this commit): the v3 base answers are reused for the 1248 unchanged rows (same checkpoint, same NVFP4 lane image); the base is asked only on the 148 new rows; labels by v3's rule; same gate, unchanged. |
+| 15:22:31 | Orin: spike lane `dec8b-lora` relaunched beside the live decider (0 live requests in the prior 10 min, 21 GB available), memory guard on. The 148 new candidate rows copied to `~/dec8b-eval` (private, deleted after). |
+| 15:23:22 | A first base run started before vLLM was ready (the readiness check matched an `NVMLError` log line) and failed on both sets with connection refused; nothing was asked. Outputs deleted. |
+| 15:26:38 | Orin: vLLM ready (lowest available memory 7.9 GB at load); base answers restarted on the 30 validation and 118 training rows (served name `clef`, no adapter). |
+| 15:27:12 | Base answers done: 148 rows, 0 errors. Live decider: 0 requests in the last 15 min, restarts 0; lowest available memory 7.8 GB; the guard never fired. The base answers genuine on all 92 new windows (mean 0.86, lowest 0.60) and allow on all 56 critical lines (mean 1.00, lowest 0.99). |
+| 15:27:28 | Orin: spike lane stopped; candidate rows and base answers deleted from the Orin (kept on the workstation). |
+| 15:28 | v4 rows labelled: v3's base answers plus the 148 new ones. All 1113 + 135 v3 rows equal v3's `train.jsonl` and `val.jsonl` rows; all 1616 rows (train, val, test) pass AutoModel's `records.validate_record` (section 3). |
 
 ## 1. What v4 changes, and why
 
@@ -50,5 +56,9 @@ sha256, first 16 hex:
 |---|---|---|
 | `make_data.py` | | f4756d4703e49fbc |
 | `irc_lens_lora.yaml` (output_dir irc-lens-v4) | | 98f24151ba88f5f6 |
+| base answers, train candidates (v3's 1113 + 118 new) | 1231 | a7a9e5e88a593168 |
+| base answers, validation candidates (v3's 135 + 30 new) | 165 | e17d7e993d6c3510 |
+| `train.jsonl` | 1231 | 109d370e9ee0547a |
+| `val.jsonl` | 165 | fb4266c982c7f1ea |
 | `test.jsonl` (same as v2, v3) | 220 | 891aa6929e2a769e |
 | `synth-heldout.jsonl` (gate A4, same as v2, v3) | 220 | cdae70405c1d02a5 |
