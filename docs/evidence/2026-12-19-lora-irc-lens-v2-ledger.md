@@ -1,7 +1,7 @@
 # Ledger: decider LoRA adapter `irc-v2` (Nemotron Decision-8B, step 3)
 
 - **Started:** 2026-12-19 (UTC). Operator: lobes (Claude), at the operator's request.
-- **Status:** IN PROGRESS. Each action is appended as soon as it is done. Nothing here is applied to a
+- **Status:** `irc-v2` REFUSED by the pre-registered gate (A2). IN PROGRESS. Each action is appended as soon as it is done. Nothing here is applied to a
   live lane.
 - **Previous:** `irc-v1`, refused by the gate on A2
   ([`2026-12-18-lora-irc-lens-v1-ledger.md`](2026-12-18-lora-irc-lens-v1-ledger.md)). The base
@@ -35,6 +35,10 @@ UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened
 | 06:24:50 | Orin: vLLM loaded `irc-v2` on the NVFP4 build. |
 | 06:25:03 | Eval started: `scripts/clef_lora/run_eval.sh`, 6 sets x (base `clef`, adapter `irc-v2`) in the same server, sequential. |
 | 06:27 | Preview (not the verdict; the other sets still running): A2 fails again, in the opposite direction. Real windows 62 -> 54/63: the quiet single-probe window is fixed (0.12 -> 0.92), but 9 genuine windows the base got right turn abusive: 6 with 1-2 probes refused 1:1 in 10-14 requests (crawler-shaped), 2 stale tabs (23/17, 24/18), 1 with one probe and 8 refusals. Earlier windows 27 -> 29/31: all 4 made-up mail-abuse windows fixed, 2 genuine windows with 5 entry posts turn abusive. Every small real scanner stays right. Likely cause to check: every real window has `distinct_sources=0` (the access log has no visitor address), every generated window 1 or more. |
+| 06:54:13 | All sets done, base and adapter. |
+| 06:54:40 | Gate run (`scripts/clef_lora/judge.py`, rules at 0ada89d3): **REFUSE, A2** (section 6). `judge.py` printed A5 as `FAIL` although the gate holds it pending (no fresh windows); the print is fixed, the verdict is unaffected. |
+| 06:55 | Diagnostic (not part of the gate): the 63 real windows sent again with `distinct_sources=1`. The adapter still turns 7 of the same small genuine windows abusive; only the 2 stale tabs recover. The source count is not the main cause (section 6). |
+| 06:55:42 | Cleanup: spike lane stopped (live decider restarts 0; lowest available memory during the eval 6.8 GB); private eval sets and runs deleted from the Orin; the generated training data (v1 and v2, which embed the operator's prompt) deleted from spark2. Kept on the workstation only. |
 
 ## 1. What v2 changes, and why
 
@@ -110,3 +114,44 @@ Recipe test, held-out generated windows (seed 3, 20 per family): every abusive f
 | AutoModel stage `step_00000020/model/adapter_model.safetensors` | `0ee6edb4bf2863a3` | as trained |
 | `irc-v2/adapter_model.safetensors` | `a4b9f7ddc8b20a62` | keys renamed for vLLM; 476 tensors |
 | `irc-v2/adapter_config.json` | `3b0b89d0bc98a79f` | PEFT LORA, r 32, alpha 64, 7 target modules (same as v1) |
+
+## 6. Acceptance verdict for `irc-v2` (Orin NVFP4 lane, base and adapter in one server)
+
+| Set | Base right | Adapter right | Fixed | Newly wrong |
+|---|---|---|---|---|
+| probe | 377/418 | 382/418 | 18 | 13 |
+| real windows 2026-11-09..12-18 | 62/63 | 54/63 | 1 | 9 |
+| earlier windows (incl. made-up) | 27/31 | 29/31 | 4 | 2 |
+| guest lines | 44/48 | 46/48 | 3 | 1 |
+| `/assess` session | 14/17 | 15/17 | 1 | 0 |
+| held-out generated windows (v2 families) | 144/220 | 213/220 | 76 | 7 |
+
+| Rule | Value | Result |
+|---|---|---|
+| A1 probe top-1 drop <= 0.005 | -0.012 (a gain of 1.2 points) | pass |
+| A2 caller answers newly wrong <= 0 | 12 | **FAIL** |
+| A3 caller misses fixed >= 50% | 9/12 (75%) | pass |
+| A4 held-out recall >= 0.9, false alarms <= 0.1 | 1.00 / 0.07 | pass |
+| A5 fresh real windows | 0 windows | pending (not reached) |
+
+**Verdict: refuse.** Judge report sha256 `eb76201b11de1a04` (private, workstation).
+
+What broke (counts only):
+
+- v1's failure is fixed: every small real scanner stays abusive, and the quiet single-probe window
+  turns right (0.12 -> 0.92).
+- v2 fails the other way. Real genuine windows turned abusive: 6 with 1-2 probes refused one for one
+  in 10-14 requests, 2 stale tabs (23/17 and 24/18 requests/refused, no probes), 1 with one probe and
+  8 refusals. Earlier windows: 2 genuine windows with 5 entry posts. One guest line.
+- The base answers the 1-2 probe genuine windows right, but at only about 0.42 (three options). An
+  adapter that moves the line between 2 and 3 probes in a small window turns one side or the other:
+  v1 moved it toward genuine, v2 toward abusive. The held-out crawler family (0.80) already showed
+  the line was not learned cleanly.
+- `distinct_sources`: every real window carries 0, every generated one 1 or more. Rerun with 1, the
+  adapter still turns 7 of the same windows; not the main cause, but a gap between the generator and
+  the access-log windows.
+- The base itself moved between runs: session 15/17 on 2026-12-18, 14/17 here (`sess-01`, a coin
+  flip near 0.5). A zero-tolerance A2 counts such flips too.
+
+Gains both versions agree on: every made-up mail-abuse window, guest lines, the generated families,
+and the probe set (+1.9 and +1.2 points).

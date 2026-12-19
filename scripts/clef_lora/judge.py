@@ -42,7 +42,8 @@ def main(argv: list[str] | None = None) -> int:
         )
     for name, c in report.get("checks", {}).items():
         detail = {k: v for k, v in c.items() if k != "passes"}
-        print(f"{name}: {'pass' if c['passes'] else 'FAIL'} {detail}")
+        state = {True: "pass", False: "FAIL", None: "pending"}[c["passes"]]
+        print(f"{name}: {state} {detail}")
     print(f"VERDICT: {report['verdict']}")
     return 0
 
