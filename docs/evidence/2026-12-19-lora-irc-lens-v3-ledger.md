@@ -22,6 +22,10 @@ UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened
 | 08:08:32 | Orin: spike lane `dec8b-lora` relaunched beside the live decider (0 live requests in the prior 10 min, 21 GB available), memory guard on. Candidate rows copied to `~/dec8b-eval` (private, deleted after). |
 | 08:10 | Config: `output_dir` `irc-lens-v3`; otherwise v2's (1 epoch, smoothing 0.1, `soft_label_kl_weight` 0). |
 | 08:12:54 | Orin: vLLM ready (08:12:48, lowest available memory 7.9 GB at load); base answers started on the 135 validation rows, then the 1113 training rows (served name `clef`, no adapter). |
+| 08:28:57 | Base answers done: 1248 rows, 0 errors. Live decider: 0 requests during the run, restarts 0; lowest available memory 6.1 GB. |
+| 08:29:33 | Orin: spike lane stopped; candidate rows and base answers deleted from the Orin (kept on the workstation). |
+| 08:30 | Labeller fixed before use: calibration replay rows hold several questions, so targets are chosen per question; anchor rows carry the base's top answer in `answers`, so validation (`LOWEST_VAL`) rewards keeping the base's answer rather than a family name. |
+| 08:33 | v3 rows labelled (section 3); all 1468 rows (train, val, test) pass AutoModel's `records.validate_record`. |
 
 ## 1. What v3 changes, and why
 
@@ -36,3 +40,38 @@ teach that line at all.
 
 Same as v2: 1 epoch, label smoothing 0.1, validation every 10 steps, `LOWEST_VAL`. The held-out set
 for A4 is v2's, byte for byte (the v2 families at seed 3).
+
+## 2. Acceptance rules
+
+Unchanged: A1-A5 as committed at 0ada89d3 (`lobes/decider_adapter.py`). With 0 fresh real windows
+so far, the best v3 can reach is **hold**.
+
+## 3. Training data
+
+`scripts/clef_lora/make_data.py` (v3), irc-lens main 592ea2c, the operator's prompt (private), base
+answers from the Orin NVFP4 lane (served name `clef`). sha256, first 16 hex:
+
+| File | Rows | sha256 |
+|---|---|---|
+| `make_data.py` | | 327e4317674688ea |
+| `irc_lens_lora.yaml` (output_dir irc-lens-v3) | | 08e0c7c7dfb5c52c |
+| base answers, train candidates | 1113 | fd919a401b89934b |
+| base answers, validation candidates | 135 | a057999a7ac8a25a |
+| `train.jsonl` | 1113 | 92e39fcb0de5d42c |
+| `val.jsonl` | 135 | fc56bca17f7341bb |
+| `test.jsonl` (same as v2) | 220 | 891aa6929e2a769e |
+| `synth-heldout.jsonl` (gate A4, same as v2) | 220 | cdae70405c1d02a5 |
+
+Training questions by target (train split):
+
+| Group | Base's probabilities | Gold label (base wrong) |
+|---|---|---|
+| anchor windows (9 families x 40) | 360 | 0 |
+| mail burst, budget hits, reserved addresses | 0 | 120 |
+| failed sends | 19 | 21 |
+| sign-in, busy day | 80 | 0 |
+| guest lines (113) | 94 | 19 |
+| calibration replay questions | 459 | 52 |
+
+So 212 questions carry a hard gold label; every other question asks the adapter to keep the base's
+own distribution.

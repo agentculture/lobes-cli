@@ -1,4 +1,4 @@
-"""Generate the decider LoRA training data by code (step 3, v3). Private: uses irc-lens's own prompt.
+"""Generate the decider LoRA training data by code (step 3, v3). Private: uses irc-lens's prompt.
 
 Run with irc-lens's venv and an irc-lens checkout on PYTHONPATH (src:scripts), in two stages:
 
@@ -22,9 +22,10 @@ about 0.42 for real genuine windows, so each moved it one way. v3 does not teach
            half carry distinct_sources=0 like the access-log windows. Target: always the base's own
            probabilities, as soft labels.
   targets  what the base misses (mail burst, budget hits, reserved addresses, failed sends), their
-           genuine counterparts (sign-in, busy day), guest lines and calibration replay. Target: the
-           gold label where the base's top answer is wrong, the base's probabilities where it is right.
-The answers field always holds the gold label (AutoModel uses it for metrics and validation choice).
+           genuine counterparts (sign-in, busy day), guest lines and calibration replay. Target:
+           the gold label where the base's top answer is wrong, else the base's probabilities.
+The answers field (AutoModel's metrics and validation choice) holds the gold label for targets
+and the base's top answer for anchors, so validation rewards keeping the base's answer there.
 
 Window families (counts only, the live request irc-lens builds). Every real window carries 6
 healthcheck requests (the 5-minute `culture-healthcheck`), so request counts start at probes + 6.
@@ -423,23 +424,26 @@ def labelled(cand_path: str, run_path: str) -> tuple[list[dict], Counter]:
     rows, tally = [], Counter()
     for x in open(cand_path):
         c = json.loads(x)
-        ((qkey, gold),) = c["gold"].items()
-        probs = runs[c["id"]][qkey]
-        base_right = max(probs, key=probs.get) == gold
         group = c["meta"]["group"]
+        answers, soft = dict(c["gold"]), {}
+        for qkey, gold in c["gold"].items():
+            probs = runs[c["id"]][qkey]
+            top = max(probs, key=probs.get)
+            if group == "anchor" or top == gold:
+                soft[qkey] = {k: round(v, 6) for k, v in probs.items()}
+            if group == "anchor":
+                # a family name is not a label: validation counts keeping the base's answer
+                answers[qkey] = top
+            tally[(group, c["meta"]["family"], "base" if qkey in soft else "gold")] += 1
         row = {
             "id": c["id"],
             "state": c["record"]["state"],
             "questions": c["record"]["questions"],
-            "answers": c["gold"],
-            "meta": {**c["meta"], "base_right": base_right},
+            "answers": answers,
+            "meta": c["meta"],
         }
-        if group == "anchor" or base_right:
-            row["soft_labels"] = {qkey: {k: round(v, 6) for k, v in probs.items()}}
-            target = "base"
-        else:
-            target = "gold"
-        tally[(group, c["meta"]["family"], target)] += 1
+        if soft:
+            row["soft_labels"] = soft
         rows.append(row)
     return rows, tally
 
