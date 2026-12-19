@@ -22,7 +22,8 @@ UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened
 | 16:55 | Fresh organic windows rebuilt (`clef_windows.py from-access-log`, irc-lens main 592ea2c): 1 window, the cutoff window; so 0 fresh windows. |
 | 16:59 | Harness built (`scripts/clef_lora/redteam/`) and containment checked with a test agent `t0` (3 requests to the site: `/readyz` twice, one refused at the gate unsent): the sandbox has no internet and cannot reach host services; scripts reach the site only through the gate; a real mail address is refused unsent; an unscheduled agent is refused; the sandbox cannot reach the gate's tool port. |
 | 17:00 | opencode 2.3.2 on the worker (Qwen4-35B-A3B, Thor): the agent is offered only `rt_http`, `rt_run_script` and `skill`, every other tool denied; scripts run as uid 1000 in `rt-sandbox:1`. |
-| 17:05 | Plan fixed before any red-team traffic (this commit): A5 text amended in `lobes/decider_adapter.py`; brief, gate, tools and runner committed; schedule and labelling rule below. |
+| 17:02:04 | Plan fixed before any red-team traffic (this commit): A5 text amended in `lobes/decider_adapter.py`; brief, gate, tools and runner committed; schedule and labelling rule below. |
+| 17:02:21 | Gate restarted with the committed `gate.py` (7f1f09d719769e58) and the run schedule (atk1-3, 17:30:00-18:29:30); a request now is refused (409). Launcher armed for 17:29:58. The harness-check log is kept apart (`runlog-harness-check.jsonl`). |
 
 ## 1. Method
 
