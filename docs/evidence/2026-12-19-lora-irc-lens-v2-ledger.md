@@ -31,6 +31,9 @@ UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened
 | 06:20:01-02 | GLM started again: `docker start` on spark (rank 1) and spark2 (rank 0) together. |
 | 06:20 | Step-20 adapter converted for vLLM (keys `encoder.layers` renamed to `model.layers`, 476 tensors byte-identical, 7 target modules, r 32, alpha 64); copied to the workstation and the Orin (`~/dec8b-lora/adapters/irc-v2`); hashes match (section 5). |
 | 06:20:45 | Orin: spike lane `dec8b-lora` relaunched with `--lora-modules irc-v2=/adapters/irc-v2` beside the live decider (0 live requests in the prior 10 min, 22.5 GB available), memory guard on. Eval sets (v1's caller and probe sets with the adapter renamed, the v2 held-out windows) copied to `~/dec8b-eval` (private, deleted after). |
+| 06:21:51 | GLM healthy again (spark2 `/health` 200); a real chat request answered at 06:21:59. **GLM downtime 06:05:27-06:21:51, about 16.5 min.** |
+| 06:24:50 | Orin: vLLM loaded `irc-v2` on the NVFP4 build. |
+| 06:25:03 | Eval started: `scripts/clef_lora/run_eval.sh`, 6 sets x (base `clef`, adapter `irc-v2`) in the same server, sequential. |
 
 ## 1. What v2 changes, and why
 
