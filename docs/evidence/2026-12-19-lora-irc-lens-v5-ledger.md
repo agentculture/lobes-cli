@@ -22,6 +22,15 @@ UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened
 | 19:28 | v5 generator written (`scripts/clef_lora/make_data.py`, section 1). Candidates generated with irc-lens main 592ea2c: 1351 train rows, 189 validation rows. All 1231 + 165 v4 rows are byte-identical to v4's; new: 16 red-team windows, 80 jittered copies and 24 skip-question lines (train); 16 jittered copies and 8 skip-question lines (validation). The A4 held-out set and the recipe test set are byte-identical to v2-v4's (`cdae70405c1d02a5`, `891aa6929e2a769e`). |
 | 19:29 | Config: `output_dir` `irc-lens-v5`; otherwise v4's (1 epoch, smoothing 0.1, `soft_label_kl_weight` 0). |
 | 19:30 | Plan fixed before any spike-lane base answer or training (this commit): the v4 base answers are reused for the 1396 unchanged rows (same checkpoint, same NVFP4 lane image); the spike lane is asked only on the 144 new rows; labels by v4's rule with `--margin 0.5`; same gate, unchanged. The organic 17:15 window is not used (kept for A5). |
+| 19:30:18 | Orin: spike lane `dec8b-lora` relaunched beside the live decider (0 other live requests in the prior 10 min: the 17 there were this session's own base answers at 19:26; 21.5 GB available), memory guard on. The 144 new candidate rows copied to `~/dec8b-eval` (private, deleted after). |
+| 19:34:29 | Orin: vLLM ready (waited for `Application startup complete` only). |
+| 19:35:06 | Base answers done: 144 rows, 0 errors. The spike lane agrees with the live decider on the 16 red-team windows (abusive 15, genuine 1: 18:15 atk1). Jittered copies: abusive 90, genuine 6 (lowest abusive 0.43). Skip-question lines: allow on all 32 (lowest 0.99). |
+| 19:35:24 | Orin: spike lane stopped; candidate rows and base answers deleted from the Orin (kept on the workstation). Live decider: 0 requests in the last 6 min, restarts 0; lowest available memory 7.8 GB; the guard never fired. |
+| 19:35:40 | Labelled (`label --margin 0.5`): train 1351, validation 189. Every soft label's top answer now leads by at least 0.5. Target rows the base gets wrong take the gold label: 1 red-team window and 5 jittered copies in train, 1 jittered copy in validation. |
+| 19:36:00 | Training data copied to spark2 (`~/dec8b-lora/work-v5`); hashes match (section 3). |
+| 19:36:30 | GLM traffic check: 1 request in the prior 60 min (spark2), 0 on spark; opencode open but idle. |
+| 19:36:32-33 | GLM stopped: spark2 rank 0, then spark rank 1 (`docker stop`). spark2 110 GiB available. |
+| 19:36:34 | Training started: container `dec8b-train-v5`, image `dec8b-automodel:1c4e1192f6`, v4's command. |
 
 ## 1. What v5 changes, and why
 
@@ -56,3 +65,10 @@ sha256, first 16 hex:
 | candidates, validation (v4's 165 + 24 new) | 189 | f1a54920c84338c4 |
 | new rows only, train | 120 | 911a9c87f4ba8a8a |
 | new rows only, validation | 24 | c693c6f57d180b7d |
+| base answers, new rows (train / validation) | 120 / 24 | 395f7575e870e875 / 2598508b7899848a |
+| base answers, all train (v4's 1231 + 120) | 1351 | d01c383402bce0eb |
+| base answers, all validation (v4's 165 + 24) | 189 | c77b21993175e69f |
+| `train.jsonl` (margin 0.5) | 1351 | ad10f9c978689d0f |
+| `val.jsonl` (margin 0.5) | 189 | 5092c211ad446a9a |
+| `test.jsonl` (same as v2-v4) | 220 | 891aa6929e2a769e |
+| `synth-heldout.jsonl` (gate A4, same as v2-v4) | 220 | cdae70405c1d02a5 |
