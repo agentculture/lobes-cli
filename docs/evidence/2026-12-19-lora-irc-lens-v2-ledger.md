@@ -26,6 +26,11 @@ UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened
 | 06:05:20 | GLM traffic check: 0 requests in the prior 60 min on spark2 and spark; an opencode process open but idle. |
 | 06:05:27-30 | GLM stopped: spark2 rank 0, then spark rank 1 (`docker stop`). spark2 102 GiB free. |
 | 06:05:31 | Training started: container `dec8b-train-v2`, same image and checkpoint as v1. |
+| 06:06:02 | 62 optimizer steps planned (1 epoch, batch 16; v1 ran 120). |
+| 06:19:44 | Training finished, exit 0, 14 min. `LOWEST_VAL` = step 20 (110/111, NLL 0.077). Recipe test on the 220 held-out generated windows (BF16): accuracy 0.968, NLL 0.162, ECE 0.051 (section 4). |
+| 06:20:01-02 | GLM started again: `docker start` on spark (rank 1) and spark2 (rank 0) together. |
+| 06:20 | Step-20 adapter converted for vLLM (keys `encoder.layers` renamed to `model.layers`, 476 tensors byte-identical, 7 target modules, r 32, alpha 64); copied to the workstation and the Orin (`~/dec8b-lora/adapters/irc-v2`); hashes match (section 5). |
+| 06:20:45 | Orin: spike lane `dec8b-lora` relaunched with `--lora-modules irc-v2=/adapters/irc-v2` beside the live decider (0 live requests in the prior 10 min, 22.5 GB available), memory guard on. Eval sets (v1's caller and probe sets with the adapter renamed, the v2 held-out windows) copied to `~/dec8b-eval` (private, deleted after). |
 
 ## 1. What v2 changes, and why
 
@@ -73,3 +78,31 @@ prompt (private). sha256, first 16 hex:
 | `test.jsonl` (the held-out windows as recipe rows) | 220 | 891aa6929e2a769e |
 | `synth-heldout.jsonl` (gate A4) | 220 | cdae70405c1d02a5 |
 | calibration source (`scripts/clef_sets`) | | de06a12148e45ec0 |
+
+## 4. Training run (spark2, GB10)
+
+| Step | Validation correct (of 111) | NLL | Note |
+|---|---|---|---|
+| 0 | 78 (0.703) | 1.106 | base |
+| 10 | 108 | 0.108 | |
+| 20 | 110 (0.991) | 0.077 | **selected** (`LOWEST_VAL`) |
+| 30 | 109 | 0.163 | |
+| 40 | 109 | 0.082 | |
+| 50 | 108 | 0.114 | |
+| 60 | 108 | 0.113 | |
+| 62 | 109 | 0.094 | last step |
+
+Unlike v1 (validation NLL down to 8e-6), validation NLL stays near 0.08-0.16: the smoothing keeps the
+answers off 1.0.
+
+Recipe test, held-out generated windows (seed 3, 20 per family): every abusive family 1.00
+(`a_small_scanner` included); genuine `g_pages` 1.00, `g_stale_tab` 1.00, `g_signin` 0.95, `g_busy`
+0.90, `g_crawler` 0.80. The misses lean abusive (false alarms), the opposite of v1's failure.
+
+## 5. Adapter artefact
+
+| File | sha256 | Note |
+|---|---|---|
+| AutoModel stage `step_00000020/model/adapter_model.safetensors` | `0ee6edb4bf2863a3` | as trained |
+| `irc-v2/adapter_model.safetensors` | `a4b9f7ddc8b20a62` | keys renamed for vLLM; 476 tensors |
+| `irc-v2/adapter_config.json` | `3b0b89d0bc98a79f` | PEFT LORA, r 32, alpha 64, 7 target modules (same as v1) |
