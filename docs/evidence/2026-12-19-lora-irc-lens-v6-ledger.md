@@ -22,7 +22,10 @@ UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened
 | ~20:38 | Operator approved v6: v5 with the base-missed red-team rows dropped (option 2 of three offered after v5's refusal; the other two were to pause fine-tuning or to change A2 before v6). Accepted cost: a GLM outage of about 20 min and about 35 min of Orin spike-lane time. |
 | ~20:43 | v6 written (`scripts/clef_lora/make_data.py`, `label --drop-base-wrong`). Candidates and base answers are v5's, unchanged (no new base run). Labelled with `--margin 0.5 --drop-base-wrong redteam,redteam-jitter`: train 1345, validation 188. Checked: without the drop the output is byte-identical to v5's `train.jsonl`; with it, v6 is v5 in the same order minus exactly 7 rows, all from the 18:15 atk1 window (the real window and its 5 jittered copies in train, 1 jittered copy in validation). |
 | ~20:43 | Config: `output_dir` `irc-lens-v6`; otherwise v5's. |
-| 20:46 | Plan fixed before training (this commit): same gate, unchanged; same eval sets as v4 and v5. |
+| 20:45:22 | Plan fixed before training (this commit): same gate, unchanged; same eval sets as v4 and v5. |
+| 20:45:34 | Training data copied to spark2 (`~/dec8b-lora/work-v6`); hashes match (section 3). GLM traffic check: 0 requests in the prior 60 min on spark2 and spark. |
+| 20:45:41-42 | GLM stopped: spark2 rank 0, then spark rank 1 (`docker stop`). spark2 110 GiB available. |
+| 20:45:42 | Training started: container `dec8b-train-v6`, image `dec8b-automodel:1c4e1192f6`, v5's command. |
 
 ## 1. What v6 changes, and why
 
