@@ -39,6 +39,10 @@ UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened
 | 15:45:21 | GLM started again: `docker start` on spark (rank 1) and spark2 (rank 0) together. |
 | 15:45:36 | Step-70 adapter converted for vLLM (keys `encoder.layers` renamed to `model.layers`, 476 tensors byte-identical; config identical to v3's); copied to the workstation and the Orin (`~/dec8b-lora/adapters/irc-v4`); hashes match (section 5). |
 | 15:46:05 | Orin: spike lane relaunched with `--lora-modules irc-v4=/adapters/irc-v4` beside the live decider (0 live requests in the prior 10 min, 21 GB available), memory guard on. Eval sets (v3's, with the adapter renamed; base inputs byte-identical) copied to `~/dec8b-eval` (private, deleted after). |
+| 15:47:02 | GLM healthy again (spark2 `/health` 200, first in its log). **GLM downtime 15:28:07-15:47:02, about 18.9 min.** (A workstation-side wait loop misread the health check until 15:56; GLM itself was up.) |
+| 15:50:09 | Orin: vLLM loaded `irc-v4` on the NVFP4 build. |
+| 15:50:14 | Eval started: `scripts/clef_lora/run_eval.sh`, 6 sets x (base `clef`, adapter `irc-v4`) in the same server, sequential. |
+| 15:58 | Preview on the five finished sets (not the verdict): 5 newly wrong already, so A2 cannot pass. Earlier windows 27 -> 31/31 and lines 44 -> 47/48 (v3's leaks closed); real windows 62 -> 58/63. |
 
 ## 1. What v4 changes, and why
 
