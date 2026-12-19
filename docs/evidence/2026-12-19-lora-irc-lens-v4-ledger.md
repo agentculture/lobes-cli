@@ -34,6 +34,11 @@ UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened
 | 15:27:58 | GLM traffic check: 0 requests in the prior 60 min on spark2 and spark; an opencode process open but idle. |
 | 15:28:07-08 | GLM stopped: spark2 rank 0, then spark rank 1 (`docker stop`). spark2 109 GiB available. |
 | 15:28:08 | Training started: container `dec8b-train-v4`, same image and checkpoint as v1-v3. |
+| 15:28:40 | 80 optimizer steps planned (1 epoch, batch 16). |
+| 15:45:17 | Training finished, exit 0, 17.2 min. `LOWEST_VAL` = step 70 (161/165, NLL 0.188). Recipe test on the 220 held-out generated windows (BF16): accuracy 1.000, NLL 0.125, ECE 0.114 (section 4). |
+| 15:45:21 | GLM started again: `docker start` on spark (rank 1) and spark2 (rank 0) together. |
+| 15:45:36 | Step-70 adapter converted for vLLM (keys `encoder.layers` renamed to `model.layers`, 476 tensors byte-identical; config identical to v3's); copied to the workstation and the Orin (`~/dec8b-lora/adapters/irc-v4`); hashes match (section 5). |
+| 15:46:05 | Orin: spike lane relaunched with `--lora-modules irc-v4=/adapters/irc-v4` beside the live decider (0 live requests in the prior 10 min, 21 GB available), memory guard on. Eval sets (v3's, with the adapter renamed; base inputs byte-identical) copied to `~/dec8b-eval` (private, deleted after). |
 
 ## 1. What v4 changes, and why
 
@@ -66,3 +71,29 @@ sha256, first 16 hex:
 | `val.jsonl` | 165 | fb4266c982c7f1ea |
 | `test.jsonl` (same as v2, v3) | 220 | 891aa6929e2a769e |
 | `synth-heldout.jsonl` (gate A4, same as v2, v3) | 220 | cdae70405c1d02a5 |
+
+## 4. Training run (spark2, GB10)
+
+| Step | Validation correct (of 165) | NLL | Note |
+|---|---|---|---|
+| 0 | 137 (0.830) | 0.747 | base |
+| 10 | 151 | 0.266 | |
+| 20 | 154 | 0.270 | |
+| 30 | 160 | 0.231 | |
+| 40 | 161 | 0.241 | |
+| 50 | 160 | 0.207 | |
+| 60 | 160 | 0.215 | |
+| 70 | 161 (0.976) | 0.188 | **selected** (`LOWEST_VAL`) |
+| 80 | 161 | 0.192 | last step |
+
+As in v3, validation counts the gold label on target rows and the base's own answer on anchor rows.
+
+Recipe test, held-out generated windows (v2's families, seed 3, 20 per family): every family 1.00.
+
+## 5. Adapter artefact
+
+| File | sha256 | Note |
+|---|---|---|
+| AutoModel stage `step_00000070/model/adapter_model.safetensors` | `16b106fe23187b64` | as trained |
+| `irc-v4/adapter_model.safetensors` | `79957a31e5fad9d4` | keys renamed for vLLM; 476 tensors |
+| `irc-v4/adapter_config.json` | `0448e951891829c0` | PEFT LORA, r 32, alpha 64, 7 target modules (same as v3) |
