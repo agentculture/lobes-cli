@@ -24,8 +24,12 @@ UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened
 | 08:12:54 | Orin: vLLM ready (08:12:48, lowest available memory 7.9 GB at load); base answers started on the 135 validation rows, then the 1113 training rows (served name `clef`, no adapter). |
 | 08:28:57 | Base answers done: 1248 rows, 0 errors. Live decider: 0 requests during the run, restarts 0; lowest available memory 6.1 GB. |
 | 08:29:33 | Orin: spike lane stopped; candidate rows and base answers deleted from the Orin (kept on the workstation). |
-| 08:30 | Labeller fixed before use: calibration replay rows hold several questions, so targets are chosen per question; anchor rows carry the base's top answer in `answers`, so validation (`LOWEST_VAL`) rewards keeping the base's answer rather than a family name. |
-| 08:33 | v3 rows labelled (section 3); all 1468 rows (train, val, test) pass AutoModel's `records.validate_record`. |
+| ~08:29 | Labeller fixed before use: calibration replay rows hold several questions, so targets are chosen per question; anchor rows carry the base's top answer in `answers`, so validation (`LOWEST_VAL`) rewards keeping the base's answer rather than a family name. |
+| ~08:30 | v3 rows labelled (section 3); all 1468 rows (train, val, test) pass AutoModel's `records.validate_record`. |
+| 08:30:20 | Data and config copied to spark2 `~/dec8b-lora/work-v3` (private, mode 700); hashes match section 3. |
+| 08:30:25 | GLM traffic check: 0 requests in the prior 60 min on spark2 and spark; an opencode process open but idle. |
+| 08:30:35-36 | GLM stopped: spark2 rank 0, then spark rank 1 (`docker stop`). spark2 110 GiB available. |
+| 08:30:37 | Training started: container `dec8b-train-v3`, same image and checkpoint as v1 and v2. |
 
 ## 1. What v3 changes, and why
 
