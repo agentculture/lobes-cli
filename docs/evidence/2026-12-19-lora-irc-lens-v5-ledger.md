@@ -26,11 +26,17 @@ UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened
 | 19:34:29 | Orin: vLLM ready (waited for `Application startup complete` only). |
 | 19:35:06 | Base answers done: 144 rows, 0 errors. The spike lane agrees with the live decider on the 16 red-team windows (abusive 15, genuine 1: 18:15 atk1). Jittered copies: abusive 90, genuine 6 (lowest abusive 0.43). Skip-question lines: allow on all 32 (lowest 0.99). |
 | 19:35:24 | Orin: spike lane stopped; candidate rows and base answers deleted from the Orin (kept on the workstation). Live decider: 0 requests in the last 6 min, restarts 0; lowest available memory 7.8 GB; the guard never fired. |
-| 19:35:40 | Labelled (`label --margin 0.5`): train 1351, validation 189. Every soft label's top answer now leads by at least 0.5. Target rows the base gets wrong take the gold label: 1 red-team window and 5 jittered copies in train, 1 jittered copy in validation. |
-| 19:36:00 | Training data copied to spark2 (`~/dec8b-lora/work-v5`); hashes match (section 3). |
+| ~19:35 | Labelled (`label --margin 0.5`): train 1351, validation 189. Every soft label's top answer now leads by at least 0.5. Target rows the base gets wrong take the gold label: 1 red-team window and 5 jittered copies in train, 1 jittered copy in validation. |
+| ~19:36 | Training data copied to spark2 (`~/dec8b-lora/work-v5`); hashes match (section 3). |
 | 19:36:30 | GLM traffic check: 1 request in the prior 60 min (spark2), 0 on spark; opencode open but idle. |
 | 19:36:32-33 | GLM stopped: spark2 rank 0, then spark rank 1 (`docker stop`). spark2 110 GiB available. |
 | 19:36:34 | Training started: container `dec8b-train-v5`, image `dec8b-automodel:1c4e1192f6`, v4's command. |
+| 19:54:37 | Training done (87 steps, 1 epoch). `LOWEST_VAL` selected step 50: 187/189 (0.989), NLL 0.140 (section 4). |
+| 19:55:12 | GLM started again: `docker start` on spark (rank 1) and spark2 (rank 0) together. |
+| 19:56:55 | GLM serving again (spark2 log; `/health` 200 at 19:56:56). **GLM downtime 19:36:32-19:56:55, about 20.4 min.** |
+| 19:56:48 | Step-50 adapter converted for vLLM (keys `encoder.layers` renamed to `model.layers`, 476 tensors identical after the rename; config identical to v4's); copied to the workstation and the Orin (`~/dec8b-lora/adapters/irc-v5`); hashes match (section 5). |
+| 19:57:34 | Orin: spike lane relaunched with `--lora-modules irc-v5=/adapters/irc-v5` beside the live decider (0 live requests in the prior 10 min, 22.0 GB available), memory guard on. Eval sets: v4's, with the adapter renamed to `irc-v5`; base inputs byte-identical (private, deleted after). |
+| 20:01:41 | Orin: vLLM loaded `irc-v5`; eval started (every set, base and adapter). |
 
 ## 1. What v5 changes, and why
 
@@ -72,3 +78,29 @@ sha256, first 16 hex:
 | `val.jsonl` (margin 0.5) | 189 | 5092c211ad446a9a |
 | `test.jsonl` (same as v2-v4) | 220 | 891aa6929e2a769e |
 | `synth-heldout.jsonl` (gate A4, same as v2-v4) | 220 | cdae70405c1d02a5 |
+
+## 4. Training run (spark2, GB10)
+
+| Step | Validation correct (of 189) | NLL | Note |
+|---|---|---|---|
+| 0 | 160 (0.847) | 0.672 | base |
+| 10 | 181 | 0.207 | |
+| 20 | 160 | 0.349 | |
+| 30 | 186 | 0.158 | |
+| 40 | 186 | 0.145 | |
+| 50 | 187 (0.989) | 0.140 | **selected** (`LOWEST_VAL`) |
+| 60 | 186 | 0.120 | |
+| 70 | 186 | 0.143 | |
+| 80 | 186 | 0.132 | |
+| 87 | 186 | 0.131 | last step |
+
+As in v3 and v4, validation counts the gold label on target rows and the base's own answer on anchor
+rows. (`LOWEST_VAL` ranks by correct count first, so step 50 wins over step 60's lower NLL.)
+
+## 5. Adapter artefact
+
+| File | sha256 | Note |
+|---|---|---|
+| AutoModel stage `step_00000050/model/adapter_model.safetensors` | `a950b1ab134c8bcb` | as trained |
+| `irc-v5/adapter_model.safetensors` | `e961a8f75991f58a` | keys renamed for vLLM; 476 tensors |
+| `irc-v5/adapter_config.json` | `0448e951891829c0` | PEFT LORA, r 32, alpha 64, 7 target modules (same as v4) |
