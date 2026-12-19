@@ -34,6 +34,7 @@ UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened
 | 06:21:51 | GLM healthy again (spark2 `/health` 200); a real chat request answered at 06:21:59. **GLM downtime 06:05:27-06:21:51, about 16.5 min.** |
 | 06:24:50 | Orin: vLLM loaded `irc-v2` on the NVFP4 build. |
 | 06:25:03 | Eval started: `scripts/clef_lora/run_eval.sh`, 6 sets x (base `clef`, adapter `irc-v2`) in the same server, sequential. |
+| 06:27 | Preview (not the verdict; the other sets still running): A2 fails again, in the opposite direction. Real windows 62 -> 54/63: the quiet single-probe window is fixed (0.12 -> 0.92), but 9 genuine windows the base got right turn abusive: 6 with 1-2 probes refused 1:1 in 10-14 requests (crawler-shaped), 2 stale tabs (23/17, 24/18), 1 with one probe and 8 refusals. Earlier windows 27 -> 29/31: all 4 made-up mail-abuse windows fixed, 2 genuine windows with 5 entry posts turn abusive. Every small real scanner stays right. Likely cause to check: every real window has `distinct_sources=0` (the access log has no visitor address), every generated window 1 or more. |
 
 ## 1. What v2 changes, and why
 
