@@ -1,8 +1,8 @@
 # Ledger: decider LoRA adapter `irc-v3` (Nemotron Decision-8B, step 3)
 
 - **Started:** 2026-12-19 (UTC). Operator: lobes (Claude), at the operator's request.
-- **Status:** IN PROGRESS. Each action is appended as soon as it is done. Nothing here is applied to
-  a live lane.
+- **Status:** `irc-v3` REFUSED by the pre-registered gate (A2). Each action is appended as soon as
+  it is done. Nothing here is applied to a live lane.
 - **Previous:** `irc-v1` and `irc-v2`, both refused by the gate on A2, in opposite directions
   ([v1](2026-12-18-lora-irc-lens-v1-ledger.md), [v2](2026-12-19-lora-irc-lens-v2-ledger.md)). The
   base checkpoint, trainer image, recipe, serving lane, gate (A1-A5 at 0ada89d3) and private side
@@ -38,6 +38,10 @@ UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened
 | 08:48:22 | GLM healthy again (spark2 `/health` 200). **GLM downtime 08:30:35-08:48:22, about 17.8 min.** No real request had arrived by 08:52 to confirm it end to end. |
 | 08:51:48 | Orin: vLLM loaded `irc-v3` on the NVFP4 build. |
 | 08:51:56 | Eval started: `scripts/clef_lora/run_eval.sh`, 6 sets x (base `clef`, adapter `irc-v3`) in the same server, sequential. |
+| 08:52:29 | Preview (not the verdict): real windows 62 -> 61/63 by top answer; the small probe windows that v1 and v2 broke stay right. |
+| 09:21:15 | All sets done, base and adapter. Live decider restarts 0; lowest available memory during the eval 6.8 GB; the guard never fired. |
+| 09:21:39 | Gate run (`scripts/clef_lora/judge.py`, rules at 0ada89d3): **REFUSE, A2** (section 6). |
+| 09:21:48 | Cleanup: spike lane stopped, guard exited; private eval sets and runs deleted from the Orin; v3 training data deleted from spark2 (`work-v3/data`). Kept on the workstation only. |
 
 ## 1. What v3 changes, and why
 
@@ -116,3 +120,54 @@ except `g_busy` 0.95.
 | AutoModel stage `step_00000030/model/adapter_model.safetensors` | `c6744df61a9e3fdf` | as trained |
 | `irc-v3/adapter_model.safetensors` | `0283bf0054ac8f8c` | keys renamed for vLLM; 476 tensors |
 | `irc-v3/adapter_config.json` | `0448e951891829c0` | PEFT LORA, r 32, alpha 64, 7 target modules (same as v2) |
+
+## 6. Acceptance verdict for `irc-v3` (Orin NVFP4 lane, base and adapter in one server)
+
+| Set | Base right | Adapter right | Fixed | Newly wrong |
+|---|---|---|---|---|
+| probe | 377/418 | 378/418 | 19 | 18 |
+| real windows 2026-11-09..12-18 | 62/63 | 60/63 | 0 | 2 |
+| earlier windows (incl. made-up) | 27/31 | 28/31 | 4 | 3 |
+| guest lines | 44/48 | 45/48 | 3 | 2 |
+| `/assess` session | 15/17 | 13/17 | 0 | 2 |
+| held-out generated windows (v2 families) | 144/220 | 220/220 | 76 | 0 |
+
+| Rule | Value | Result |
+|---|---|---|
+| A1 probe top-1 drop <= 0.005 | -0.0024 (a gain of 0.2 points) | pass |
+| A2 caller answers newly wrong <= 0 | 9 | **FAIL** |
+| A3 caller misses fixed >= 50% | 7/11 (64%) | pass |
+| A4 held-out recall >= 0.9, false alarms <= 0.1 | 1.00 / 0.00 | pass |
+| A5 fresh real windows | 0 windows | pending (not reached) |
+
+**Verdict: refuse.** Judge report sha256 `1f0f54109f9efb64` (private, workstation).
+
+Newly wrong across the three versions (caller sets, A2):
+
+| | v1 | v2 | v3 |
+|---|---|---|---|
+| real windows | 8 | 9 | 2 |
+| earlier windows | 0 | 2 | 3 |
+| guest lines | 1 | 1 | 2 |
+| session | 0 | 0 | 2 |
+| total | 9 | 12 | 9 |
+
+What changed and what broke (counts only):
+
+- The anchors worked where they were aimed: every small real probe window that v1 or v2 turned
+  stays right, all 8 small real scanners included. Of the real windows only two turn: one with 1
+  probe and 8 refusals (base 0.42 genuine, adapter 0.23), which is the one-probe-beside-refusals
+  shape the base answers differently on generated and real windows; and one with 1 probe and 4 entry
+  posts, which ends at a three-way tie (0.33 each).
+- The mail-abuse lesson spreads to genuine windows with a few entry posts from few sources: 3
+  earlier genuine windows with 5-8 entry posts (16-90 requests, 0-1 sources) go from about 0.87 to
+  0.2-0.3. The generated genuine counterparts had 1-3 entry posts (sign-in) or 60-400 requests with
+  5-40 sources (busy day), so nothing anchored the space between them and the mail bursts.
+- The abuse-line lesson spreads to mild criticism: 2 benign lines (a complaint about speed, a
+  disagreement with an answer) go from 1.0 allow to 0.2-0.3. The generated benign lines held no
+  criticism.
+- `sess-01` (the base's coin flip near 0.5) turns again, on both of its questions.
+- The probe set churns more than v1 or v2 (19 fixed, 18 newly wrong, net +1), spread over the
+  calibration sources; A1 passes.
+- Gains: every made-up mail-abuse window, 3 guest lines, every held-out generated window (220/220,
+  0 false alarms).
