@@ -35,6 +35,9 @@ UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened
 | 08:46:26 | GLM started again: `docker start` on spark (rank 1) and spark2 (rank 0) together. |
 | 08:46:40 | Step-30 adapter converted for vLLM (keys `encoder.layers` renamed to `model.layers`, 476 tensors byte-identical; config identical to v2's); copied to the workstation and the Orin (`~/dec8b-lora/adapters/irc-v3`); hashes match (section 5). |
 | 08:47:19 | Orin: spike lane relaunched with `--lora-modules irc-v3=/adapters/irc-v3` beside the live decider (0 live requests in the prior 10 min, 21 GB available), memory guard on. Eval sets (v2's, with the adapter renamed) copied to `~/dec8b-eval` (private, deleted after). |
+| 08:48:22 | GLM healthy again (spark2 `/health` 200). **GLM downtime 08:30:35-08:48:22, about 17.8 min.** No real request had arrived by 08:52 to confirm it end to end. |
+| 08:51:48 | Orin: vLLM loaded `irc-v3` on the NVFP4 build. |
+| 08:51:56 | Eval started: `scripts/clef_lora/run_eval.sh`, 6 sets x (base `clef`, adapter `irc-v3`) in the same server, sequential. |
 
 ## 1. What v3 changes, and why
 
