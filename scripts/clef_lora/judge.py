@@ -2,8 +2,9 @@
 
     uv run python scripts/clef_lora/judge.py RUN_DIR [--out report.json]
 
-RUN_DIR holds run_eval.sh's outputs: run-<set>__base.jsonl and run-<set>__adapter.jsonl for every set
-in REQUIRED_SETS. The verdict comes from the rules; this script only prints it.
+RUN_DIR holds run_eval.sh's outputs: run-<set>__base.jsonl and run-<set>__adapter.jsonl for
+every set in REQUIRED_SETS, plus FRESH_SET (A5) once fresh real windows exist; without it, an
+adapter that passes A1-A4 is held, not accepted. The verdict comes from the rules; this script only prints it.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from lobes.decider_adapter import REQUIRED_SETS, judge  # noqa: E402
+from lobes.decider_adapter import FRESH_SET, REQUIRED_SETS, judge  # noqa: E402
 from lobes.decider_calibration import load_run  # noqa: E402
 
 
@@ -26,7 +27,7 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     d = Path(a.run_dir)
     base, adapter = {}, {}
-    for name in REQUIRED_SETS:
+    for name in (*REQUIRED_SETS, FRESH_SET):
         for arm, into in (("base", base), ("adapter", adapter)):
             path = d / f"run-{name}__{arm}.jsonl"
             if path.exists():

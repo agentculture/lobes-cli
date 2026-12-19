@@ -14,6 +14,14 @@ Sets (``run_probe.py`` outputs, keyed by name):
   private ``culture-dev/clef-irc-lens-cases`` sets and are never trained on.
 - ``synth-heldout``: generated threat windows from the training generator's held-out seed, never
   trained on; it measures whether the trained pattern generalises inside its own family.
+- ``irc-windows-fresh`` (:data:`FRESH_SET`, rule A5, added 2026-12-19, before ``irc-v2`` was
+  trained): real threat windows from the console's access log AFTER 2026-12-18T02:15Z, the last
+  window any adapter's design has seen. They are labelled by the same operator rule as the earlier
+  real windows (the live decider's abusive verdicts are abusive; its genuine windows are benign once
+  checked by route, status and client) before the adapter's answers on them are read. An adapter
+  that passes A1-A4 is only put on hold until this set is big enough, because v1's failure on the
+  caller sets shaped v2's data, so passing those sets again is weaker evidence than passing unseen
+  windows.
 
 Stdlib only.
 """
@@ -39,6 +47,15 @@ ADAPTER_RULES = {
 
 CALLER_SETS = ("irc-windows-real", "irc-windows-nov", "irc-lines", "session")
 REQUIRED_SETS = ("probe", *CALLER_SETS, "synth-heldout")
+
+FRESH_SET = "irc-windows-fresh"
+FRESH_RULES = {
+    # A5 the fresh real windows must hold at least this many windows, this many of them abusive ...
+    "fresh_min_windows": 10,
+    "fresh_min_abusive": 3,
+    # ... and no answer the base got right on them may turn wrong.
+    "fresh_max_newly_wrong": 0,
+}
 
 
 def _answers(qs: list[Question]) -> dict[str, tuple[str, str]]:
@@ -75,12 +92,47 @@ def _synth(adapter: list[Question]) -> dict:
     }
 
 
+def _fresh(
+    base: Mapping[str, list[Question]],
+    adapter: Mapping[str, list[Question]],
+    fresh_rules: Mapping[str, int],
+) -> dict:
+    """A5 on the fresh real windows: ``passes`` is None while the set is missing or too small."""
+    if FRESH_SET not in base or FRESH_SET not in adapter:
+        return {"windows": 0, "abusive": 0, "passes": None}
+    c = compare(base[FRESH_SET], adapter[FRESH_SET])
+    abusive = sum(q.gold == "abusive" for q in base[FRESH_SET])
+    out = {
+        "windows": c["questions"],
+        "abusive": abusive,
+        "unmatched": c["unmatched"],
+        "base_right": c["base_right"],
+        "adapter_right": c["adapter_right"],
+        "newly_wrong": c["newly_wrong"],
+    }
+    if (
+        c["questions"] < fresh_rules["fresh_min_windows"]
+        or abusive < fresh_rules["fresh_min_abusive"]
+    ):
+        out["passes"] = None
+    else:
+        out["passes"] = (
+            not c["unmatched"] and len(c["newly_wrong"]) <= fresh_rules["fresh_max_newly_wrong"]
+        )
+    return out
+
+
 def judge(
     base: Mapping[str, list[Question]],
     adapter: Mapping[str, list[Question]],
     rules: Mapping[str, float] = ADAPTER_RULES,
+    fresh_rules: Mapping[str, int] = FRESH_RULES,
 ) -> dict:
-    """Apply A1-A4; the adapter is accepted only when every set is present and every rule passes."""
+    """Apply A1-A5; the adapter is accepted only when every set is present and every rule passes.
+
+    A1-A4 failing refuses. A1-A4 passing with the fresh set missing or too small is a ``hold``
+    (``accepted`` False), never an accept.
+    """
     missing = [s for s in REQUIRED_SETS if s not in base or s not in adapter]
     if missing:
         return {"verdict": f"refuse: missing sets {missing}", "accepted": False}
@@ -118,14 +170,23 @@ def judge(
         },
         "A4 held-out generated windows": {**synth, "passes": a4},
     }
-    accepted = not unmatched and all(c["passes"] for c in checks.values())
+    fresh = _fresh(base, adapter, fresh_rules)
+    checks["A5 fresh real windows"] = fresh
+    stage1 = not unmatched and all(checks[n]["passes"] for n in list(checks)[:4])
+    accepted = stage1 and fresh["passes"] is True
     if unmatched:
         verdict = f"refuse: base and adapter runs differ in questions for {unmatched}"
+    elif not stage1:
+        failed = [name for name, c in list(checks.items())[:4] if not c["passes"]]
+        verdict = f"refuse: {', '.join(failed)}"
+    elif fresh["passes"] is None:
+        need = f"{fresh_rules['fresh_min_windows']} with {fresh_rules['fresh_min_abusive']} abusive"
+        have = f"{fresh['windows']} with {fresh['abusive']}"
+        verdict = f"hold: A1-A4 pass; A5 needs fresh real windows ({need}; have {have})"
     else:
-        failed = [name for name, c in checks.items() if not c["passes"]]
-        verdict = "accept" if accepted else f"refuse: {', '.join(failed)}"
+        verdict = "accept" if accepted else "refuse: A5 fresh real windows"
     return {
-        "rules": dict(rules),
+        "rules": {**dict(rules), **dict(fresh_rules)},
         "sets": sets,
         "checks": checks,
         "accepted": accepted,

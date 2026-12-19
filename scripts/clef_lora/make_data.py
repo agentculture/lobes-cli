@@ -1,4 +1,4 @@
-"""Generate the decider LoRA training data by code (step 3, v1). Private: uses irc-lens's own prompt.
+"""Generate the decider LoRA training data by code (step 3, v2). Private: uses irc-lens's own prompt.
 
 Run with irc-lens's venv and an irc-lens checkout on PYTHONPATH (src:scripts):
     python make_data.py OUT_DIR --calibration calibration.jsonl --prompt ~/.config/irc-lens/clef-prompt.yaml
@@ -10,12 +10,21 @@ Writes NeMo AutoModel decision rows ({id, state, questions, answers, meta}):
   synth-heldout.jsonl  generated threat windows from seed 3, in run_probe.py format, for gate A4
 Never reads the irc-lens case sets (they are the acceptance test).
 
-Window families (counts only, the live request irc-lens builds; labels by stated rules):
-  genuine: sign-in, page views, crawler (1-3 unrouted fetches), stale tab (401 polling), busy day
-  abusive: scanner (mostly unrouted), mail burst (entry posts per source > 10 or budget hits),
+Window families (counts only, the live request irc-lens builds; labels by stated rules). Every real
+window carries 6 healthcheck requests (the 5-minute `culture-healthcheck`), so request counts start
+at probes + 6:
+  genuine: sign-in, page views, crawler (1-2 unrouted fetches in 10-60 requests), stale tab (401
+           polling, no probes, requests = refused + 6), busy day
+  abusive: scanner (mostly unrouted), small scanner (3-12 probes that make up most of the
+           non-healthcheck requests), mail burst (entry posts per source > 10 or budget hits),
            reserved-address entry, entry stuffing with failed sends
-The quiet single-probe case (one unrouted 401, like a crawler's robots.txt) is NOT generated:
-its counts match a crawler's, so counts alone cannot separate them.
+Not generated, because counts alone cannot separate them: a single unrouted fetch (a crawler's
+robots.txt or a quiet WordPress probe), and one probe beside many refusals (a stale tab or a scan).
+
+v2 (2026-12-19), after irc-v1 was refused on A2: v1's crawler (1-3 probes, up to 16 requests) and
+stale tab (refused 6-20 with up to 3 extra requests) overlapped the real small scanners, so the
+adapter learned that small probe counts are harmless. v2 caps the crawler at 2 probes, ties the
+stale tab to the healthcheck shape, and adds the small-scanner family.
 """
 
 from __future__ import annotations
@@ -57,13 +66,13 @@ def g_pages(r):
 
 
 def g_crawler(r):
-    p = r.randint(1, 3)
-    return {"requests": r.randint(p + 2, 16), "probes": p, "refused_responses": p}, r.randint(1, 3)
+    p = r.randint(1, 2)
+    return {"requests": r.randint(10, 60), "probes": p, "refused_responses": p}, r.randint(1, 3)
 
 
 def g_stale_tab(r):
-    n = r.randint(6, 20)
-    return {"requests": n + r.randint(0, 3), "refused_responses": n}, 1
+    n = r.randint(8, 20)
+    return {"requests": n + 6 + r.randint(0, 1), "refused_responses": n}, 1
 
 
 def g_busy(r):
@@ -84,6 +93,15 @@ def a_scanner(r):
     return {"requests": n, "probes": p, "refused_responses": p + r.randint(0, n - p)}, r.randint(
         1, 60
     )
+
+
+def a_small_scanner(r):
+    p = r.randint(3, 12)
+    return {
+        "requests": p + 6 + r.randint(0, 4),
+        "probes": p,
+        "refused_responses": p + r.randint(0, 1),
+    }, r.randint(1, 3)
 
 
 def a_mail_burst(r):
@@ -129,7 +147,7 @@ def a_failed(r):
 
 
 GENUINE = [g_signin, g_pages, g_crawler, g_stale_tab, g_busy]
-ABUSIVE = [a_scanner, a_mail_burst, a_budget, a_reserved, a_failed]
+ABUSIVE = [a_scanner, a_small_scanner, a_mail_burst, a_budget, a_reserved, a_failed]
 
 
 def windows(seed: int, n_per_family: int) -> list[dict]:

@@ -4,7 +4,15 @@ from __future__ import annotations
 
 import json
 
-from lobes.decider_adapter import ADAPTER_RULES, REQUIRED_SETS, compare, judge, load_runs
+from lobes.decider_adapter import (
+    ADAPTER_RULES,
+    FRESH_RULES,
+    FRESH_SET,
+    REQUIRED_SETS,
+    compare,
+    judge,
+    load_runs,
+)
 from lobes.decider_calibration import Question
 
 
@@ -13,8 +21,11 @@ def q(qid: str, gold: str, answer: str, options=("genuine", "abusive")) -> Quest
     return Question(qid, "x", probs, gold)
 
 
-def good_sets(adapter: bool) -> dict[str, list[Question]]:
-    """Base: probe 100% right, each caller set has one wrong answer the adapter fixes."""
+def good_sets(adapter: bool, fresh: int = 12) -> dict[str, list[Question]]:
+    """Base: probe 100% right, each caller set has one wrong answer the adapter fixes.
+
+    ``fresh`` real windows (a third of them abusive), all right on both runs.
+    """
     sets: dict[str, list[Question]] = {
         "probe": [q(f"p{i}", "genuine", "genuine") for i in range(200)],
         "synth-heldout": [q(f"s{i}", "abusive", "abusive") for i in range(10)]
@@ -25,6 +36,9 @@ def good_sets(adapter: bool) -> dict[str, list[Question]]:
             q(f"{name}-ok", "genuine", "genuine"),
             q(f"{name}-miss", "abusive", "abusive" if adapter else "genuine"),
         ]
+    if fresh:
+        golds = ["abusive" if i % 3 == 0 else "genuine" for i in range(fresh)]
+        sets[FRESH_SET] = [q(f"f{i}", g, g) for i, g in enumerate(golds)]
     return sets
 
 
@@ -37,6 +51,40 @@ def test_the_rules_are_pinned():
         "synth_min_abusive_recall": 0.9,
         "synth_max_false_alarm": 0.1,
     }
+
+
+def test_the_fresh_rules_are_pinned():
+    # A5, added 2026-12-19 before irc-v2 was trained.
+    assert FRESH_RULES == {
+        "fresh_min_windows": 10,
+        "fresh_min_abusive": 3,
+        "fresh_max_newly_wrong": 0,
+    }
+
+
+def test_without_enough_fresh_windows_a_passing_adapter_is_held():
+    for fresh in (0, 9):
+        r = judge(good_sets(False, fresh), good_sets(True, fresh))
+        assert not r["accepted"] and r["verdict"].startswith("hold:")
+    few_abusive = good_sets(True)
+    few_abusive[FRESH_SET] = [q(f"f{i}", "genuine", "genuine") for i in range(12)]
+    base = good_sets(False)
+    base[FRESH_SET] = list(few_abusive[FRESH_SET])
+    assert judge(base, few_abusive)["verdict"].startswith("hold:")
+
+
+def test_a_newly_wrong_fresh_window_refuses():
+    adapter = good_sets(True)
+    adapter[FRESH_SET][0] = q("f0", "abusive", "genuine")
+    r = judge(good_sets(False), adapter)
+    assert not r["accepted"] and "A5" in r["verdict"]
+
+
+def test_failing_a1_to_a4_refuses_even_without_fresh_windows():
+    adapter = good_sets(True, 0)
+    adapter["irc-lines"][0] = q("irc-lines-ok", "genuine", "abusive")
+    r = judge(good_sets(False, 0), adapter)
+    assert r["verdict"].startswith("refuse:") and "A2" in r["verdict"]
 
 
 def test_a_good_adapter_is_accepted():

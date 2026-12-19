@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - `lobes/decider_adapter.py`: the acceptance gate for a decider LoRA adapter (`ADAPTER_RULES`, pinned by a test), committed before any adapter is trained. Base and adapter run every set in the same server. A1: the probe set's top-1 falls by at most 0.5 points. A2: no caller-set answer the base got right turns wrong. A3: at least half of the base's wrong caller answers turn right. A4: on held-out generated threat windows, abusive recall >= 0.9 and false alarms <= 0.1. A missing set, or runs over different questions, refuses. Stdlib only.
+- A5, added 2026-12-19 before the second adapter is trained (`FRESH_RULES`, pinned by a test): an adapter that passes A1-A4 is only held until at least 10 fresh real threat windows (3 abusive), collected after the windows its design has seen, show no answer the base got right turned wrong. Accept needs A1-A5.
 
 ## [0.104.0] - 2026-12-18
 
