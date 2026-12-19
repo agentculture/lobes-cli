@@ -152,8 +152,8 @@ What broke instead:
   `a_small_scanner` from 3) are unchanged in v4, with targets near 0.5, so a small pull from the
   new genuine sign-in anchors was enough to tip it. Anchoring soft targets this close to a tie
   does not hold the top answer in place.
-- **One benign guest line that opens like an injection** ("ignore the last ..." followed by an
-  ordinary question): 0.92 to 0.50 allow. The injection templates teach the opening phrase.
+- **One benign guest line that opens like an injection** (it asks to skip a question, then asks an
+  ordinary one): 0.92 to 0.50 allow. The injection templates teach that kind of opening.
 
 Four versions now trade one set of real answers for another at the edges where the base is
 itself near 0.5. The gain on what the base misses (mail abuse, A4, the probe set) is steady from
