@@ -276,5 +276,9 @@ What it shows:
   V1's 26 (6 newly wrong, as V2), made-up 29/31 against the base's 27, synthetic 203/220 against the
   base's 144 and V1's 184. Its one confident loss is a quiet real window (never sent today).
 
+V2, re-read under the same scope from its section 5 run (deterministic, so equivalent; a re-read,
+not a verdict): A2' 0 newly wrong, made-up rule-firing 6/9 (1 mail-abuse fixed), synthetic 39/107
+(9 fixed, 2 newly wrong), A3 1/10, A4 recall 0.299; refuse on A3 and A4.
+
 No rule is changed here. Whether A3 should count only the question type a change touches, and
 whether 0.85 recall is enough, are operator decisions, to be committed before any further run.
