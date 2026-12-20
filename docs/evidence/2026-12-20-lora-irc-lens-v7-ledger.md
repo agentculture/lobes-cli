@@ -50,6 +50,7 @@ UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened
 | 08:12:39 | Operator restored spark's network (Wi-Fi dongle reset); spark verified in the mesh with `cortex`. GLM's review restarted in its earlier session, same brief and inputs. The fixed sweep is not re-run (awaiting the operator). |
 | ~08:17 | Operator approved the sweep re-run. Fixed generator (every request's `model` checked per file), plus the worker's extension: 70 count-only windows around the failed-sends shape (40 requests; sources 1, 2, 3, 5, 8; entry posts = sends 1, 3, 5, 8, 10; failed none, half, all). 158 windows per model, same Orin spike lane and guard, all five adapters registered. |
 | 08:15:29-08:24:07 | Sweep re-run: lane up 08:20:01, 948 rows, 0 errors; every adapter column now differs from the base. Lane removed; live decider restarts 0, guard 0, minimum available 6667 MiB; inputs deleted from the Orin (section 6.5). |
+| ~10:40-10:51 | spark's Wi-Fi dropped again (tailnet offline); GLM lost `cortex` mid-run and exited at 10:51:49 with `role_infeasible`. It finished R1, R2, R4 (facts only, no fix list) and R5; R3 (its review of the worker's proposal) and its summary were never written. Logged in section 6.6. Spark not yet reset. |
 
 ## 1. The two arms
 
@@ -251,3 +252,42 @@ What it shows:
 - **Small scanners.** v4-v6 push 3 probes / 3 refusals to genuine at 11-14 requests (the windows v6
   lost); v7a and v7b keep them abusive, above the base. So the v7 "fix" there is the same abusive
   push, landing on the right side for those windows.
+
+### 6.6 The cross-reviews
+
+Both advisors reviewed the method, the results and each other's proposal (advice only; nothing
+run on any box). The worker's review is complete. GLM's is partial: its run lost `cortex` when
+spark dropped off the network, so its review of the worker's proposal (R3) and its summary are
+missing, and its rule review (R4) stops after the facts.
+
+Where they agree:
+
+- **Both arms ran their configs faithfully**; the failures come from the recipes, not the runs.
+- **The hard CE on each anchor's answer (the base's top) is the mechanism.** It does not weaken at
+  a tie; it is strongest there. GLM states its own proposal's claim ("the KL pull is weakest where
+  the base is least confident") was wrong, because it described the KL term only.
+- **`soft_label_gold_mask` was a no-op** under this labelling.
+- **v7b's 0.1 margin filter was the wrong gauge for the A2' band.** GLM measures it on the base
+  sweep: the filter catches 2 of the 37 rows with base top < 0.70; the real window's shape has
+  margin 0.11-0.12, so its neighbours were kept.
+- **A2''s near-tie half is not sound as written** (drift also counts base-wrong rows; band
+  membership comes from one base run, and 16 of 88 sweep rows sit within 0.04 of the 0.70 line).
+  GLM adds two more: no bound on how far a strict-zone row that stays right may move, and a
+  per-set mean with no per-row cap. Any fix is a new commit for later arms, never applied to v1-v7.
+- **The sweep was the cheapest next test** and both ranked it first; it has now run (6.5).
+
+Where they differ:
+
+- **The failed-sends window.** GLM shows it lies outside the `a_failed` family's support (5 entry
+  posts against a minimum of 12; 5 sources against a maximum of 3), so it was taught by
+  neighbourhood, not as a member of the class. The sweep agrees with that reading: v7a and v7b
+  call 5 failed sends abusive at every source count, including counts no `a_failed` row has.
+- **What to do next.** The worker ranks "stop fine-tuning, keep the base" second, after the sweep,
+  and a single-change `x_probe_refusals` retrain third. GLM ranks stopping last of five, after an
+  A2' fix plus one re-run, an early-checkpoint eval, and a margin-0 v8; but its own decision rule
+  says that if the sweep shows the adapters moving the base's lines, that is evidence for stopping
+  and against any v8.
+- **Checkpoint choice.** GLM raises `LOWEST_VAL` as a confound (v7b's step 30 was the earliest
+  selection yet); it is not measured.
+
+Not decided here: the operator decides the next step.
