@@ -10,6 +10,10 @@ adapter that passes A1-A4 is held, not accepted. The verdict comes from the rule
 (<set>__base.jsonl, as sent); the threat-window sets are scored only on windows whose request
 fires an irc-lens fixed rule (lobes.decider_adapter.scope_to_rule_firing). Without it, every
 window counts, as for irc-v1 .. irc-v7 and V1-V3.
+
+--adapter-requests DIR (A3-b, a request change only): DIR holds the changed request files
+(<set>__adapter.jsonl); A3 counts only the caller sets whose request file differs byte for byte
+from --scope-requests' <set>__base.jsonl. Without it, A3 counts every caller set (an adapter).
 """
 
 from __future__ import annotations
@@ -22,12 +26,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from lobes.decider_adapter import (  # noqa: E402
+    CALLER_SETS,
     FRESH_SET,
     REQUIRED_SETS,
     WINDOW_SETS,
     fires_irc_lens_rule,
     judge,
     scope_to_rule_firing,
+    touched_sets,
 )
 from lobes.decider_calibration import load_run  # noqa: E402
 
@@ -37,6 +43,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("run_dir")
     ap.add_argument("--out")
     ap.add_argument("--scope-requests")
+    ap.add_argument("--adapter-requests")
     a = ap.parse_args(argv)
     d = Path(a.run_dir)
     base, adapter = {}, {}
@@ -57,7 +64,17 @@ def main(argv: list[str] | None = None) -> int:
         base = scope_to_rule_firing(base, firing)
         adapter = scope_to_rule_firing(adapter, firing)
         print("scope: rule-firing windows " + ", ".join(f"{k} {len(v)}" for k, v in firing.items()))
-    report = judge(base, adapter)
+    a3_sets = None
+    if a.adapter_requests:
+        if not a.scope_requests:
+            raise SystemExit("--adapter-requests needs --scope-requests (the base request files)")
+        b_req = {n: (Path(a.scope_requests) / f"{n}__base.jsonl").read_bytes() for n in CALLER_SETS}
+        c_req = {
+            n: (Path(a.adapter_requests) / f"{n}__adapter.jsonl").read_bytes() for n in CALLER_SETS
+        }
+        a3_sets = touched_sets(b_req, c_req)
+        print("A3 counts touched caller sets: " + ", ".join(a3_sets))
+    report = judge(base, adapter, a3_sets=a3_sets)
     if a.scope_requests:
         report["scope"] = "irc-lens rule-firing windows"
     if a.out:

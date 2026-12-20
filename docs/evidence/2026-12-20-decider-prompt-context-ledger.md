@@ -1,8 +1,12 @@
 # Ledger: improving `decider:general` through the prompt and context (Nemotron Decision-8B, no adapter)
 
 - **Started:** 2026-12-20 (UTC). Operator: lobes (Claude), at the operator's request.
-- **Status:** **V1 and V4 REFUSED under the rule-firing scope too** (section 7: A2' passes with 0
-  newly wrong, A3 3/10 and A4 0.85-0.86 fail). Earlier: **all three versions REFUSED** by the
+- **Status:** **V4 is refused on A4 only** (synthetic abusive recall 0.856 against 0.9) and passes
+  A1-A3 under the rule-firing scope and A3-b (section 8, a re-read). The operator chose A4-b: keep
+  0.9, record V4 as refused on A4 but an improvement, and decide on V4 directly. Nothing is
+  deployed.
+- **Before that:** V1 and V4 were REFUSED under the rule-firing scope on A3 and A4 (section 7: A2'
+  passes with 0 newly wrong, A3 3/10 and A4 0.85-0.86 fail). Earlier: **all three versions REFUSED** by the
   committed gate (section 5). V1 and V3 catch 3-4
   of the made-up mail-abuse windows the base misses, but turn 35 quiet genuine real windows into
   "unclear"; V2 loses one confident genuine window (0.83 to unclear 0.51). The base answers
@@ -32,6 +36,7 @@
 | 19:05 | Post-hoc re-read (5.1), not a verdict: irc-lens asks the decider only after a fixed rule fires and uses the answer as advisory text on the alert; results split by whether a window would fire a rule. |
 | 19:35 | Operator approved (1) committing a gate change that scores only rule-firing windows and (2) a re-run. Committed here before any request: `scope_to_rule_firing` + `judge.py --scope-requests`, V4 added (section 6). Full suite: 1 failure, `test_gateway_pool_saturation.py::test_the_engine_plumbing_is_gone_from_the_server_module`, which fails identically without this change. |
 | 18:59:33-19:05:40 | Re-run: base, V1, V4 on the window sets, 984 rows, 0 errors, decider restarts 0. The base and V1 reproduced section 5's probabilities exactly on all three sets. Judged with `--scope-requests`: V1 and V4 refused (section 7). |
+| 19:40 | Operator approved A3-b (A3 counts only the caller sets a change touches) and chose A4-b (keep A4 at 0.9; V4 recorded as refused on A4 but an improvement; the operator decides on V4). A3-b committed (`a3_sets`, `touched_sets`, `judge.py --adapter-requests`); V1, V2, V4 re-read under it (section 8). |
 
 ## 1. What the decider is sent today
 
@@ -282,3 +287,27 @@ not a verdict): A2' 0 newly wrong, made-up rule-firing 6/9 (1 mail-abuse fixed),
 
 No rule is changed here. Whether A3 should count only the question type a change touches, and
 whether 0.85 recall is enough, are operator decisions, to be committed before any further run.
+
+## 8. A3-b and A4-b (operator decisions, 19:40)
+
+**A3-b, committed.** A3 counts only the caller sets a change touches: every caller set for an
+adapter; for a request change, the sets whose request files differ byte for byte
+(`lobes.decider_adapter.touched_sets`, `judge.py --adapter-requests`). A2' still covers every
+caller set. Committed after V1, V2 and V4 were judged, so the lines below are re-reads, not
+verdicts; it applies as a rule to every later version.
+
+| Re-read (rule-firing scope + A3-b) | V1 | V2 | V4 |
+|---|---|---|---|
+| A3 sets counted | real, made-up windows | same | same |
+| A1 / A2' | pass / pass (0) | pass / pass (0) | pass / pass (0) |
+| A3 fixed | 3/4, pass | 1/4, FAIL | 3/4, pass |
+| A4 abusive recall (>= 0.9) / false alarm | 0.845 / 0.0, FAIL | 0.299 / 0.0, FAIL | 0.856 / 0.0, FAIL |
+| Outcome | refuse: A4 | refuse: A3, A4 | **refuse: A4** |
+
+Judge reports sha256 (private): V4 `90775b56370c3daf`, V1 `039a8c882abca254`, V2 `47b1ef5c8e07a208`.
+
+**A4-b, chosen.** A4 stays at 0.9 and is not lowered after seeing 0.856. V4 is recorded as
+**refused on A4, an improvement**: on the windows irc-lens sends it breaks nothing, fixes 3 of 4
+made-up mail-abuse misses and catches 83 of 97 synthetic abusive windows against the base's 23,
+with 0 false alarms. irc-lens uses the verdict only as advisory text on an alert that already fired.
+Whether V4 goes to irc-lens, and whether fresh windows (A5) come first, is the operator's call.

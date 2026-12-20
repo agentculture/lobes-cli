@@ -53,12 +53,18 @@ in production. With :func:`scope_to_rule_firing`, the threat-window sets (:data:
 only the windows that fire a rule; guest lines, the session set and the probe set are untouched,
 since every one of those is sent. The thresholds above apply unchanged to what is left.
 
+A3-b (operator decision 2026-12-20, committed after V1/V2/V4 were judged and never applied to them
+as a verdict): A3 counts only the caller sets a change touches. An adapter touches every set; a
+request change touches the sets whose requests differ (:func:`touched_sets`). A wording change on
+one question type otherwise cannot pass A3, because the base's wrong answers on sets it never
+changes sit in the denominator. A2' still requires every caller set not to break.
+
 Stdlib only.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from lobes.decider_calibration import Question, load_run, top_option
@@ -145,6 +151,20 @@ def scope_to_rule_firing(
         keep = firing[name]
         out[name] = [x for x in qs if x.qid.split("#", 1)[0] in keep]
     return out
+
+
+def touched_sets(
+    base_requests: Mapping[str, bytes], changed_requests: Mapping[str, bytes]
+) -> list[str]:
+    """Caller sets whose request file differs byte for byte between the two arms (A3-b).
+
+    A caller set missing from either side is an error, so a set is never dropped from A3 by
+    accident.
+    """
+    missing = [s for s in CALLER_SETS if s not in base_requests or s not in changed_requests]
+    if missing:
+        raise ValueError(f"request files missing for caller sets {missing}")
+    return [s for s in CALLER_SETS if base_requests[s] != changed_requests[s]]
 
 
 def _answers(qs: list[Question]) -> dict[str, tuple[str, str]]:
@@ -253,11 +273,16 @@ def judge(
     adapter: Mapping[str, list[Question]],
     rules: Mapping[str, float] = ADAPTER_RULES,
     fresh_rules: Mapping[str, int] = FRESH_RULES,
+    a3_sets: Sequence[str] | None = None,
 ) -> dict:
     """Apply A1-A5; the adapter is accepted only when every set is present and every rule passes.
 
     A1-A4 failing refuses. A1-A4 passing with the fresh set missing or too small is a ``hold``
     (``accepted`` False), never an accept.
+
+    ``a3_sets`` (A3-b): the caller sets A3 counts. ``None`` means every caller set, as for an
+    adapter, which changes the model for every question. For a request change, pass the caller sets
+    whose requests differ (:func:`touched_sets`); A2' still covers every caller set.
     """
     missing = [s for s in REQUIRED_SETS if s not in base or s not in adapter]
     if missing:
@@ -280,8 +305,12 @@ def judge(
     tie_flips = [f for t in ties.values() for f in t["near_tie_newly_wrong"]]
     worst_margin = max((f["wrong_margin"] for f in tie_flips), default=0.0)
     worst_drift = max(t["mean_drift"] for t in ties.values())
-    base_wrong = sum(sets[s]["questions"] - sets[s]["base_right"] for s in CALLER_SETS)
-    fixed = sum(len(sets[s]["fixed"]) for s in CALLER_SETS)
+    counted = CALLER_SETS if a3_sets is None else tuple(a3_sets)
+    unknown = sorted(set(counted) - set(CALLER_SETS))
+    if unknown:
+        raise ValueError(f"a3_sets names sets that are not caller sets: {unknown}")
+    base_wrong = sum(sets[s]["questions"] - sets[s]["base_right"] for s in counted)
+    fixed = sum(len(sets[s]["fixed"]) for s in counted)
     fixed_share = fixed / base_wrong if base_wrong else 0.0
     a2 = (
         strict <= rules["caller_max_newly_wrong"]
@@ -309,6 +338,7 @@ def judge(
         },
         "A3 caller wrong answers fixed": {
             "value": f"{fixed}/{base_wrong}",
+            "sets": list(counted),
             "share": round(fixed_share, 4),
             "passes": a3,
         },

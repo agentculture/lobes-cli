@@ -19,6 +19,7 @@ from lobes.decider_adapter import (
     load_runs,
     near_ties,
     scope_to_rule_firing,
+    touched_sets,
 )
 from lobes.decider_calibration import Question
 
@@ -308,3 +309,42 @@ def test_a_flip_on_a_quiet_window_no_longer_counts_once_scoped():
     }
     scoped = judge(scope_to_rule_firing(base, firing), scope_to_rule_firing(adapter, firing))
     assert scoped["checks"]["A2 caller answers newly wrong"]["passes"]
+
+
+# --- A3-b: A3 counts only the caller sets a change touches (2026-12-20) ---
+
+
+def test_a3_counts_every_caller_set_by_default():
+    base, adapter = good_sets(False), good_sets(True)
+    adapter["irc-lines"] = base["irc-lines"]  # this set's miss stays wrong
+    a3 = judge(base, adapter)["checks"]["A3 caller wrong answers fixed"]
+    assert a3["value"] == "3/4"
+    assert a3["sets"] == ["irc-windows-real", "irc-windows-nov", "irc-lines", "session"]
+
+
+def test_a3_restricted_to_touched_sets_ignores_untouched_misses():
+    base, adapter = good_sets(False), good_sets(True)
+    for name in ("irc-lines", "session"):
+        adapter[name] = base[name]
+    whole = judge(base, adapter)["checks"]["A3 caller wrong answers fixed"]
+    assert whole["value"] == "2/4" and whole["passes"]
+    for name in ("irc-lines", "session"):
+        base[name] = base[name] + [q(f"{name}-x", "abusive", "genuine")]
+        adapter[name] = base[name]
+    assert not judge(base, adapter)["checks"]["A3 caller wrong answers fixed"]["passes"]
+    touched = judge(base, adapter, a3_sets=["irc-windows-real", "irc-windows-nov"])
+    a3 = touched["checks"]["A3 caller wrong answers fixed"]
+    assert a3["value"] == "2/2" and a3["passes"]
+
+
+def test_a3_sets_must_be_caller_sets():
+    with pytest.raises(ValueError):
+        judge(good_sets(False), good_sets(True), a3_sets=["probe"])
+
+
+def test_touched_sets_compares_request_bytes():
+    base = {n: b"same" for n in ("irc-windows-real", "irc-windows-nov", "irc-lines", "session")}
+    changed = {**base, "irc-windows-nov": b"reworded"}
+    assert touched_sets(base, changed) == ["irc-windows-nov"]
+    with pytest.raises(ValueError):
+        touched_sets(base, {"irc-lines": b"same"})
