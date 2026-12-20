@@ -23,10 +23,15 @@ UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened
 
 | Time | Action |
 |---|---|
-| ~02:30 | Operator decision: A2' with threshold 0.70 (GLM's rule), run both advisors' recipes (v7a GLM, v7b worker), then have each advisor review both methods and results before deciding. Accepted cost: one GLM outage for the two trainings (about 40 min) and about 70 min of Orin spike-lane time. |
-| ~02:40 | A2' written into `lobes/decider_adapter.py` with 6 tests (section 2). |
-| ~02:50 | `make_data.py label --drop-near-tie-anchors` added. Checked: relabelling v6 with the new script is byte-identical to v6's `train.jsonl` and `val.jsonl`. v7a data = v6's files; v7b labelled (section 3). |
-| ~02:55 | Configs written (section 3). Plan and rule fixed before training (this commit). |
+| ~05:00 | Operator decision: A2' with threshold 0.70 (GLM's rule), run both advisors' recipes (v7a GLM, v7b worker), then have each advisor review both methods and results before deciding. Accepted cost: one GLM outage for the two trainings (about 40 min) and about 70 min of Orin spike-lane time. |
+| ~05:05 | A2' written into `lobes/decider_adapter.py` with 6 tests (section 2). |
+| ~05:12 | `make_data.py label --drop-near-tie-anchors` added. Checked: relabelling v6 with the new script is byte-identical to v6's `train.jsonl` and `val.jsonl`. v7a data = v6's files; v7b labelled (section 3). |
+| ~05:15 | Configs written (section 3). |
+| 05:21:47 | Plan and rule fixed before training (commit 9906efdd). |
+| 05:23 | Training data copied to spark2 (`~/dec8b-lora/work-v7a`, `work-v7b`); hashes match section 3. GLM traffic check: 0 requests in the prior 60 min on spark2 and spark. |
+| 05:24:23-25 | GLM stopped: spark2 rank 0, then spark rank 1. spark2 110 GiB available. |
+| 05:24:27 | Training v7a started: container `dec8b-train-v7a`, image `dec8b-automodel:1c4e1192f6`, v6's command; v7b to follow in the same outage. |
+| ~05:35 | GLM's family sweep prepared (to run after both evals, same Orin spike lane, every adapter registered, one at a time): 88 count-only windows on the failing shapes (1 or 0 probes with 6-24 refusals and requests = refusals + 6; 3 probes, 3 refusals, 9-14 requests; each at 0 and 1 sources) on base, v4, v5, v6, v7a and v7b. Not a gate set; it records p(abusive) per shape. |
 
 ## 1. The two arms
 
