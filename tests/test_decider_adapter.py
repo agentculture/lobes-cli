@@ -18,6 +18,8 @@ from lobes.decider_adapter import (
     judge,
     load_runs,
     near_ties,
+    rule_firing_ids,
+    scope_counts,
     scope_to_rule_firing,
     touched_sets,
 )
@@ -366,3 +368,44 @@ def test_touched_sets_compares_request_bytes():
     assert touched_sets(base, changed) == ["irc-windows-nov"]
     with pytest.raises(ValueError):
         touched_sets(base, {"irc-lines": b"same"})
+
+
+# --- review amendments (2026-12-20, PR #363 review) ---
+
+
+def test_a3_passes_when_the_counted_sets_have_nothing_to_fix():
+    base, adapter = good_sets(False), good_sets(True)
+    for name in ("irc-lines", "session"):
+        base[name] = [q(f"{name}-ok", "genuine", "genuine")]
+        adapter[name] = list(base[name])
+    a3 = judge(base, adapter, a3_sets=["irc-lines", "session"])["checks"][
+        "A3 caller wrong answers fixed"
+    ]
+    assert a3["value"] == "0/0"
+    assert a3["share"] is None
+    assert a3["passes"]
+
+
+def test_a3_still_fails_when_misses_exist_and_none_are_fixed():
+    base, adapter = good_sets(False), good_sets(True)
+    adapter["session"] = base["session"]
+    a3 = judge(base, adapter, a3_sets=["session"])["checks"]["A3 caller wrong answers fixed"]
+    assert a3["value"] == "0/1"
+    assert not a3["passes"]
+
+
+def test_rule_firing_ids_reads_request_rows():
+    rows = [
+        {"id": "w1", "record": {"state": window_state(failed_sends=1)}},
+        {"id": "w2", "record": {"state": window_state(requests=30)}},
+    ]
+    assert rule_firing_ids(rows) == {"w1"}
+
+
+def test_scope_counts_reports_kept_out_of_total_for_window_sets_only():
+    before = {
+        "synth-heldout": [q("a#t", "abusive", "abusive"), q("b#t", "genuine", "genuine")],
+        "irc-lines": [q("l#g", "genuine", "genuine")],
+    }
+    after = {"synth-heldout": before["synth-heldout"][:1], "irc-lines": before["irc-lines"]}
+    assert scope_counts(before, after) == {"synth-heldout": {"kept": 1, "of": 2}}

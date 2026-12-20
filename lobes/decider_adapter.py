@@ -59,6 +59,12 @@ request change touches the sets whose requests differ (:func:`touched_sets`). A 
 one question type otherwise cannot pass A3, because the base's wrong answers on sets it never
 changes sit in the denominator. A2' still requires every caller set not to break.
 
+Review amendments (operator decision 2026-12-20, after the PR #363 review; no recorded verdict
+changes): A3 passes when the counted caller sets hold no wrong base answer at all (nothing to fix
+is not a failure to fix); :func:`rule_firing_ids` and :func:`scope_counts` let a scoped judgement
+report how many questions scoping kept per window set, and the judge script refuses to scope two
+arms whose requests fire rules on different windows.
+
 Stdlib only.
 """
 
@@ -130,6 +136,22 @@ def fires_irc_lens_rule(state: str) -> bool:
     if missing:
         raise ValueError(f"threat window state lacks {sorted(missing)}")
     return any(counts[k] >= v for k, v in IRC_LENS_RULE_THRESHOLDS.items())
+
+
+def rule_firing_ids(rows: list[Mapping]) -> set[str]:
+    """Record ids of request rows (``{"id", "record": {"state"}}``) whose window fires a rule."""
+    return {r["id"] for r in rows if fires_irc_lens_rule(r["record"]["state"])}
+
+
+def scope_counts(
+    before: Mapping[str, list[Question]], after: Mapping[str, list[Question]]
+) -> dict[str, dict[str, int]]:
+    """Per window set, how many questions scoping kept out of how many."""
+    return {
+        name: {"kept": len(after.get(name, [])), "of": len(qs)}
+        for name, qs in before.items()
+        if name in WINDOW_SETS
+    }
 
 
 def scope_to_rule_firing(
@@ -307,7 +329,10 @@ def _a3_check(
         raise ValueError(f"a3_sets names sets that are not caller sets: {unknown}")
     base_wrong = sum(sets[s]["questions"] - sets[s]["base_right"] for s in counted)
     fixed = sum(len(sets[s]["fixed"]) for s in counted)
-    share = fixed / base_wrong if base_wrong else 0.0
+    if not base_wrong:
+        # Nothing to fix: the base already answers every counted question right.
+        return {"value": "0/0", "sets": list(counted), "share": None, "passes": True}
+    share = fixed / base_wrong
     return {
         "value": f"{fixed}/{base_wrong}",
         "sets": list(counted),

@@ -14,6 +14,9 @@ window counts, as for irc-v1 .. irc-v7 and V1-V3.
 --adapter-requests DIR (A3-b, a request change only): DIR holds the changed request files
 (<set>__adapter.jsonl); A3 counts only the caller sets whose request file differs byte for byte
 from --scope-requests' <set>__base.jsonl. Without it, A3 counts every caller set (an adapter).
+With both flags, a window set whose changed requests fire rules on different windows than the base
+requests is refused: one scope cannot judge both arms. The report's ``scope_kept`` says how many
+questions scoping kept in each window set.
 """
 
 from __future__ import annotations
@@ -30,12 +33,17 @@ from lobes.decider_adapter import (  # noqa: E402
     FRESH_SET,
     REQUIRED_SETS,
     WINDOW_SETS,
-    fires_irc_lens_rule,
     judge,
+    rule_firing_ids,
+    scope_counts,
     scope_to_rule_firing,
     touched_sets,
 )
 from lobes.decider_calibration import load_run  # noqa: E402
+
+
+def _rows(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -52,6 +60,9 @@ def main(argv: list[str] | None = None) -> int:
             path = d / f"run-{name}__{arm}.jsonl"
             if path.exists():
                 into[name] = load_run(path)
+    if a.adapter_requests and not a.scope_requests:
+        raise SystemExit("--adapter-requests needs --scope-requests (the base request files)")
+    kept = None
     if a.scope_requests:
         firing = {}
         for name in WINDOW_SETS:
@@ -59,15 +70,28 @@ def main(argv: list[str] | None = None) -> int:
             if name in base and not path.exists():
                 raise SystemExit(f"missing request file {path}")
             if path.exists():
-                rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
-                firing[name] = {r["id"] for r in rows if fires_irc_lens_rule(r["record"]["state"])}
+                firing[name] = rule_firing_ids(_rows(path))
+        if a.adapter_requests:
+            differ = []
+            for name in firing:
+                path = Path(a.adapter_requests) / f"{name}__adapter.jsonl"
+                if path.exists() and rule_firing_ids(_rows(path)) != firing[name]:
+                    differ.append(name)
+            if differ:
+                raise SystemExit(
+                    f"the changed requests fire rules on different windows than the base in {differ}; "
+                    "one scope cannot judge both arms"
+                )
+        before = base
         base = scope_to_rule_firing(base, firing)
         adapter = scope_to_rule_firing(adapter, firing)
-        print("scope: rule-firing windows " + ", ".join(f"{k} {len(v)}" for k, v in firing.items()))
+        kept = scope_counts(before, base)
+        print(
+            "scope: rule-firing windows kept "
+            + ", ".join(f"{k} {v['kept']}/{v['of']}" for k, v in kept.items())
+        )
     a3_sets = None
     if a.adapter_requests:
-        if not a.scope_requests:
-            raise SystemExit("--adapter-requests needs --scope-requests (the base request files)")
         b_req = {n: (Path(a.scope_requests) / f"{n}__base.jsonl").read_bytes() for n in CALLER_SETS}
         c_req = {
             n: (Path(a.adapter_requests) / f"{n}__adapter.jsonl").read_bytes() for n in CALLER_SETS
@@ -75,8 +99,9 @@ def main(argv: list[str] | None = None) -> int:
         a3_sets = touched_sets(b_req, c_req)
         print("A3 counts touched caller sets: " + ", ".join(a3_sets))
     report = judge(base, adapter, a3_sets=a3_sets)
-    if a.scope_requests:
+    if kept is not None:
         report["scope"] = "irc-lens rule-firing windows"
+        report["scope_kept"] = kept
     if a.out:
         Path(a.out).write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
     for name, c in report.get("sets", {}).items():

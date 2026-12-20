@@ -13,11 +13,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A2', 2026-12-20, before `irc-v7`: the zero rule holds only where the base is confident (top >= 0.70); below that a near-tie band allows 1 flip by at most 0.10 and a mean drift of at most 0.15 per caller set.
 - Rule-firing scope, 2026-12-20 (`fires_irc_lens_rule`, `scope_to_rule_firing`, `judge.py --scope-requests`): the threat-window sets can be scored only on windows that fire one of irc-lens's fixed rules, the only windows irc-lens sends to the decider. Thresholds unchanged.
 - A3-b, 2026-12-20 (`touched_sets`, `judge(a3_sets=...)`, `judge.py --adapter-requests`): for a request change, A3 counts only the caller sets whose requests differ; an adapter still counts every caller set.
+- Review amendments, 2026-12-20: A3 passes when the counted caller sets hold no wrong base answer; `judge.py` refuses to scope two arms whose requests fire rules on different windows, and scoped reports carry `scope_kept` per window set (`rule_firing_ids`, `scope_counts`). No recorded verdict changes.
 - `scripts/clef_lora/`: the LoRA build kit (data generator, AutoModel configs, eval runner, judge, red-team gate) and `prompt_variants.py`, the request-wording versions V1-V4 for `decider:general`.
 
 ### Evidence
 
-- Ledgers for `irc-v1` .. `irc-v7` (all refused; fine-tuning stopped 2026-12-20, the base keeps serving), the A5 red-team hour, and the prompt/context work: V4 (counter meanings plus a description of genuine traffic that fits quiet windows) breaks no answer on rule-firing windows, fixes 3 of 4 made-up mail-abuse misses and lifts synthetic abusive recall from 23/97 to 83/97, but is refused on A4 (0.856 against 0.9); recorded as an improvement, not deployed.
+- Ledgers for `irc-v1` .. `irc-v7` (all refused; fine-tuning stopped 2026-12-20, the base keeps serving), the A5 red-team hour, and the prompt/context work: V4 (counter meanings plus a description of genuine traffic that fits quiet windows) breaks no answer on rule-firing windows, fixes 3 of 4 made-up mail-abuse misses and lifts synthetic abusive recall from 23/97 to 83/97, but is refused on A4 (0.856 against 0.9); recorded as an improvement, not deployed. The base repeats byte-identical requests to the same answers on 1,035 of 1,036 rows (one moved by at most 3.4e-05, same top answer).
 
 ## [0.104.0] - 2026-12-18
 

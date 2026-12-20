@@ -10,7 +10,8 @@
   committed gate (section 5). V1 and V3 catch 3-4
   of the made-up mail-abuse windows the base misses, but turn 35 quiet genuine real windows into
   "unclear"; V2 loses one confident genuine window (0.83 to unclear 0.51). The base answers
-  byte-identical requests identically (noise floor 0). Today's request stays; the operator decides
+  byte-identical requests almost identically: 1,035 of 1,036 repeated rows matched, and the one
+  that moved shifted by at most 3.4e-05 with the same top answer (section 9). Today's request stays; the operator decides
   what follows.
 - **Why:** fine-tuning stopped after irc-v1 to irc-v7 were all refused
   (`2026-12-20-lora-irc-lens-v7-ledger.md`, decision 17:05). Every recipe moved the base's lines
@@ -37,8 +38,9 @@ Times are UTC; where a row and a commit disagree, the commit time (`git log`) is
 | 18:45:11 | Run done: 2,072 rows, 0 errors; decider restarts 0 before and after. Judged with `scripts/clef_lora/judge.py`: V1, V2, V3 all refused (section 5). Private run files stay on the workstation. |
 | 18:54 | Post-hoc re-read (5.1), not a verdict: irc-lens asks the decider only after a fixed rule fires and uses the answer as advisory text on the alert; results split by whether a window would fire a rule. |
 | 18:59 | Operator approved (1) committing a gate change that scores only rule-firing windows and (2) a re-run. Committed here before any request: `scope_to_rule_firing` + `judge.py --scope-requests`, V4 added (section 6). Full suite: 1 failure, `test_gateway_pool_saturation.py::test_the_engine_plumbing_is_gone_from_the_server_module`, which fails identically without this change. |
-| 18:59:33-19:05:40 | Re-run: base, V1, V4 on the window sets, 984 rows, 0 errors, decider restarts 0. The base and V1 reproduced section 5's probabilities exactly on all three sets. Judged with `--scope-requests`: V1 and V4 refused (section 7). |
+| 18:59:33-19:05:40 | Re-run: base, V1, V4 on the window sets, 984 rows, 0 errors, decider restarts 0. The base and V1 reproduced section 5's probabilities on all 656 rows they repeated (V4 had no earlier run). Judged with `--scope-requests`: V1 and V4 refused (section 7). |
 | 20:11 | Operator approved A3-b (A3 counts only the caller sets a change touches) and chose A4-b (keep A4 at 0.9; V4 recorded as refused on A4 but an improvement; the operator decides on V4). A3-b committed (`a3_sets`, `touched_sets`, `judge.py --adapter-requests`); V1, V2, V4 re-read under it (section 8). |
+| 21:20 | PR #363 review (worker + author). Operator approved fixing the run-to-run claim and three gate edge cases (section 9); sections 0, 5 and 7 corrected. |
 
 ## 1. What the decider is sent today
 
@@ -183,10 +185,11 @@ All three **refused** (judge reports sha256 V1 `d5cbaeab36b6662b`, V2 `66853ab6f
 
 What it shows:
 
-- **The base is deterministic on identical requests.** The base repeat of `irc-lines`, `session`
-  and `probe` (380 rows) matched the base run exactly: 0 newly wrong and 0 near-tie drift. So every
-  change on the window sets is the wording, and A2''s noise-floor worry does not apply to
-  byte-identical requests on this lane.
+- **The base is nearly deterministic on identical requests.** The base repeat of `irc-lines`,
+  `session` and `probe` (380 rows) gave 0 newly wrong answers and 0 near-tie drift; 379 rows matched
+  to the last digit and one probe row moved by at most 3.4e-05 with the same top answer
+  (corrected in section 9; first written here as "matched exactly"). So the changes on the window
+  sets come from the wording, not run noise.
 - **V1 and V3 fail by "unclear", not by "abusive".** Of their newly wrong real windows, 35 go
   genuine to unclear (the rest abusive to unclear). V1's genuine description ("page views, a few
   guest sign-ins ...") does not fit a quiet window with no sign-ins, and the model answers
@@ -250,7 +253,7 @@ irc-windows-nov `e5a71a1bb1c112a6`, synth-heldout `058bc212a6264aa0`.
 
 **The re-run:** the base, V1 and V4 on the three window sets (984 requests), on the live
 `decider:general`, same path as section 4. `irc-lines`, `session` and `probe` reuse section 5's
-base run and base repeat (byte-identical requests, shown deterministic). Judged with
+base run and base repeat (byte-identical requests; 379 of 380 rows repeated to the last digit, section 9). Judged with
 `--scope-requests`, V1 and V4 each; the verdict comes from the rules as committed here. A pass is a
 hold until fresh windows (A5).
 
@@ -270,8 +273,9 @@ windows real 4, made-up 9, synthetic 107.
 
 What it shows:
 
-- **Deterministic.** The base and V1 gave the same probabilities as section 5 on every window, 45
-  minutes apart.
+- **Reproduced.** The base and V1 gave the same probabilities as section 5 on all 656 window rows
+  they repeated, 45 minutes apart. (V4's 328 rows had no earlier run, so "984 rows matched" in the
+  first PR text was wrong; section 9.)
 - **On what irc-lens sends, V1 and V4 lose nothing** (A2' clean) and fix 3 of the 4 made-up
   mail-abuse windows the base misses; synthetic abusive recall rises from the base's 32/107-scope
   level (base right on 32 of 107) to 92-93 of 107.
@@ -283,7 +287,7 @@ What it shows:
   V1's 26 (6 newly wrong, as V2), made-up 29/31 against the base's 27, synthetic 203/220 against the
   base's 144 and V1's 184. Its one confident loss is a quiet real window (never sent today).
 
-V2, re-read under the same scope from its section 5 run (deterministic, so equivalent; a re-read,
+V2, re-read under the same scope from its section 5 run (its requests repeat to the same answers, section 9; a re-read,
 not a verdict): A2' 0 newly wrong, made-up rule-firing 6/9 (1 mail-abuse fixed), synthetic 39/107
 (9 fixed, 2 newly wrong), A3 1/10, A4 recall 0.299; refuse on A3 and A4.
 
@@ -313,3 +317,38 @@ Judge reports sha256 (private): V4 `90775b56370c3daf`, V1 `039a8c882abca254`, V2
 made-up mail-abuse misses and catches 83 of 97 synthetic abusive windows against the base's 23,
 with 0 false alarms. irc-lens uses the verdict only as advisory text on an alert that already fired.
 Whether V4 goes to irc-lens, and whether fresh windows (A5) come first, is the operator's call.
+
+## 9. Review corrections and amendments (PR #363 review, 2026-12-20)
+
+An independent review (the worker, reading only) and the author's own pass found one wrong claim
+and three gate edge cases. The operator approved fixing them. No recorded verdict changes: V1, V2
+and V4 re-judged with the amended code give the same reports apart from the new `scope_kept`.
+
+**Correction, run-to-run match.** The PR text said "380 repeated rows and 984 re-run rows matched
+exactly", and sections 5 and 7 said "exactly" and "deterministic". Measured:
+
+| Comparison | Rows | Identical | Largest difference |
+|---|---|---|---|
+| Base repeat, `irc-lines` + `session` + `probe` | 380 | 379 | 3.4e-05 (`probe`, same top answer) |
+| Re-run vs first run, base + V1 on the window sets | 656 | 656 | 0 |
+| **Total** | **1,036** | **1,035** | |
+
+V4's 328 re-run rows had no earlier run to match. Sections 0, 5 and 7 are corrected above.
+
+**Amendments (code, committed with this section):**
+
+| Change | Where | Why |
+|---|---|---|
+| A3 passes when the counted caller sets hold no wrong base answer (`0/0`) | `_a3_check` | Nothing to fix is not a failure to fix; reachable through A3-b |
+| The judge refuses to scope two arms whose requests fire rules on different windows | `judge.py --adapter-requests` | The scope came from the base requests only; a change to counts would mis-scope the changed arm |
+| Scoped reports carry `scope_kept` per window set | `rule_firing_ids`, `scope_counts`, `judge.py` | Scoping cut A4's genuine side from 100 to 10 windows without saying so |
+
+Measured with the amended judge: scoping kept real 4 of 63, made-up 9 of 31 and synthetic 107 of
+220 questions (synthetic genuine 10 of 100, abusive 97 of 120). V4's 0 false alarms hold unscoped
+too (0 of 100).
+
+**Open from the review (operator questions, not changed):** irc-lens asks the decider with the
+counts at the moment a rule first fires (it checks every 5 s), while every eval here scored full
+15-minute windows; the gate uses irc-lens's default thresholds, and the live config's values were
+not checked; scoping can drop red-team windows from A5 that fire no rule; a one-sided fresh-set
+file reads as a hold.
