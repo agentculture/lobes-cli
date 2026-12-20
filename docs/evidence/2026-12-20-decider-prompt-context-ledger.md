@@ -22,6 +22,8 @@
 | 17:16 | The worker's review delivered (`worker-ask/prompt-review/review.md`): one counter meaning wrong (`failed_sends`), V1's abusive description reads failed sends only as abuse, the failed-mail ratio mismatched; five edits proposed. |
 | 18:05 | The `failed_sends` scope checked in irc-lens `mail.py`: `send_with_alert` feeds the counter on any provider or network rejection, for guest codes, approved users' sign-in codes, notices, set-password and deletion mail. GLM's P1 sub-report agrees. |
 | 18:20 | Operator: continue without GLM (its run left alone, not used); the worker is the default advisor. Section 2.1 amendment applied before any run; generator sha256 `5599f574eae1ea26`. |
+| 18:14:16 | Run started on the live `decider:general` (workstation to the Orin's gateway); decider restarts 0, up since 2026-12-18 12:30. |
+| 18:17 | GLM's review run stopped at the operator's request (`opencode` process ended with SIGTERM after 1 h 08 min); its partial sub-reports are kept in the scratchpad, unused. |
 
 ## 1. What the decider is sent today
 
