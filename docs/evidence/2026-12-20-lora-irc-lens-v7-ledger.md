@@ -52,7 +52,7 @@ UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened
 | ~08:17 | Operator approved the sweep re-run. Fixed generator (every request's `model` checked per file), plus the worker's extension: 70 count-only windows around the failed-sends shape (40 requests; sources 1, 2, 3, 5, 8; entry posts = sends 1, 3, 5, 8, 10; failed none, half, all). 158 windows per model, same Orin spike lane and guard, all five adapters registered. |
 | 08:15:29-08:24:07 | Sweep re-run: lane up 08:20:01, 948 rows, 0 errors; every adapter column now differs from the base. Lane removed; live decider restarts 0, guard 0, minimum available 6667 MiB; inputs deleted from the Orin (section 6.5). |
 | ~10:40-10:51 | spark's Wi-Fi dropped again (tailnet offline); GLM lost `cortex` mid-run and exited at 10:51:49 with `role_infeasible`. It finished R1, R2, R4 (facts only, no fix list) and R5; R3 (its review of the worker's proposal) and its summary were never written. Logged in section 6.6. Spark not yet reset. |
-| 13:05 | **Operator decision: option A. Fine-tuning stops; `decider:general` keeps serving the base (Decision-8B NVFP4, no adapter).** Next: improve answers through the prompt and the context the caller sends, judged against the same caller sets. No adapter is deployed; v1-v7 stay on record. |
+| 17:05 | **Operator decision: option A. Fine-tuning stops; `decider:general` keeps serving the base (Decision-8B NVFP4, no adapter).** Next: improve answers through the prompt and the context the caller sends, judged against the same caller sets. No adapter is deployed; v1-v7 stay on record. |
 
 ## 1. The two arms
 
@@ -292,4 +292,4 @@ Where they differ:
 - **Checkpoint choice.** GLM raises `LOWEST_VAL` as a confound (v7b's step 30 was the earliest
   selection yet); it is not measured.
 
-**Decided (13:05): option A.** Stop fine-tuning and keep the base; work on prompts and context next.
+**Decided (17:05): option A.** Stop fine-tuning and keep the base; work on prompts and context next.

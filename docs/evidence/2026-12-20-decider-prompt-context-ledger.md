@@ -5,7 +5,7 @@
   judge them are fixed here before any of them is sent to the decider. Both advisors review them
   before the run.
 - **Why:** fine-tuning stopped after irc-v1 to irc-v7 were all refused
-  (`2026-12-20-lora-irc-lens-v7-ledger.md`, decision 13:05). Every recipe moved the base's lines
+  (`2026-12-20-lora-irc-lens-v7-ledger.md`, decision 17:05). Every recipe moved the base's lines
   instead of keeping them. The model and its weights stay as they are; what changes is the text the
   caller sends.
 - **Private side:** caller sets, base answers and guest lines stay on the workstation and the
@@ -16,8 +16,9 @@
 
 | UTC | Action |
 |---|---|
-| 13:05 | Operator chose option A (stop fine-tuning, keep the base) and asked for prompt and context work; approved (a) writing and pre-registering three versions, (b) running them on the live Orin decider, (c) both advisors reviewing them first. |
-| 13:40 | V1-V3 written (`scripts/clef_lora/prompt_variants.py`, sha256 `2bfd129073e688f7`) and generated from the v7 eval inputs; this ledger pre-registers them. |
+| 17:05 | Operator chose option A (stop fine-tuning, keep the base) and asked for prompt and context work; approved (a) writing and pre-registering three versions, (b) running them on the live Orin decider, (c) both advisors reviewing them first. |
+| 17:10 | V1-V3 written (`scripts/clef_lora/prompt_variants.py`, sha256 `2bfd129073e688f7`) and generated from the v7 eval inputs; this ledger pre-registers them. |
+| 17:10:58 | Both advisors launched on the review (brief 3: accuracy, leakage and lean, derived numbers, predictions, changes), 20-minute budget, advice only, public inputs only. Their sessions from v7 continued. |
 
 ## 1. What the decider is sent today
 
