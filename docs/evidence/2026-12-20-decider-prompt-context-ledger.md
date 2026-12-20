@@ -1,9 +1,9 @@
 # Ledger: improving `decider:general` through the prompt and context (Nemotron Decision-8B, no adapter)
 
 - **Started:** 2026-12-20 (UTC). Operator: lobes (Claude), at the operator's request.
-- **Status:** **pre-registered; not yet run.** Three request versions (V1-V3) and the rules that
-  judge them are fixed here before any of them is sent to the decider. Both advisors review them
-  before the run.
+- **Status:** **pre-registered and amended once, before any run** (section 2.1). Three request
+  versions (V1-V3) and the rules that judge them are fixed here before any of them is sent to the
+  decider.
 - **Why:** fine-tuning stopped after irc-v1 to irc-v7 were all refused
   (`2026-12-20-lora-irc-lens-v7-ledger.md`, decision 17:05). Every recipe moved the base's lines
   instead of keeping them. The model and its weights stay as they are; what changes is the text the
@@ -19,6 +19,9 @@
 | 17:05 | Operator chose option A (stop fine-tuning, keep the base) and asked for prompt and context work; approved (a) writing and pre-registering three versions, (b) running them on the live Orin decider, (c) both advisors reviewing them first. |
 | 17:10 | V1-V3 written (`scripts/clef_lora/prompt_variants.py`, sha256 `2bfd129073e688f7`) and generated from the v7 eval inputs; this ledger pre-registers them. |
 | 17:10:58 | Both advisors launched on the review (brief 3: accuracy, leakage and lean, derived numbers, predictions, changes), 20-minute budget, advice only, public inputs only. Their sessions from v7 continued. |
+| 17:16 | The worker's review delivered (`worker-ask/prompt-review/review.md`): one counter meaning wrong (`failed_sends`), V1's abusive description reads failed sends only as abuse, the failed-mail ratio mismatched; five edits proposed. |
+| 18:05 | The `failed_sends` scope checked in irc-lens `mail.py`: `send_with_alert` feeds the counter on any provider or network rejection, for guest codes, approved users' sign-in codes, notices, set-password and deletion mail. GLM's P1 sub-report agrees. |
+| 18:20 | Operator: continue without GLM (its run left alone, not used); the worker is the default advisor. Section 2.1 amendment applied before any run; generator sha256 `5599f574eae1ea26`. |
 
 ## 1. What the decider is sent today
 
@@ -92,6 +95,35 @@ Input hashes (sha256, first 16):
 | V1 | d1fc818649bf3220 | b8b2c34852417c9f | bc8f28406a4a7ca7 |
 | V2 | 510dea214ffccaba | b84ff2ef2e8afcd7 | 1daf54a4f0ccf775 |
 | V3 | 6966c437ddd9afad | 262a3c7577d01790 | c89f2ab51649b03b |
+
+### 2.1 Amendment, before any run (18:20)
+
+The worker's review (GLM's P1 agrees on the first point) found one meaning wrong against the code and
+V1 leaning on a signal the code treats as an outage. These edits are applied; nothing else changes.
+
+| What | Was | Now |
+|---|---|---|
+| `failed_sends` meaning | guest sign-in emails the mail provider failed to deliver | emails of any kind the site sends, guest or approved-user sign-in codes and notices, that the mail provider or network rejected |
+| `mail_sends` meaning | guest sign-in emails sent, within each source's mail budget | guest sign-in emails sent within the mail budget; approved users' mail is not counted here |
+| `budget_hits` meaning | sign-in emails refused because the source used up its mail budget | guest sign-in emails refused because the site's or the source's mail budget was used up; one shared address can use it up, and real guests then get no mail |
+| `entry_posts` meaning | form submissions to the guest sign-in flow; each sign-in takes a few | form submissions to the sign-in flow, by guests and approved users alike; each sign-in takes a few |
+| V1/V3 abusive description | (as above) | adds: "A mail outage can also fail every send, so failed sends alone do not prove abuse." |
+| V2/V3 ratio | `share_of_sign_in_emails_failed` | `failed_sends_per_guest_send`; with no guest sends and some failures it reads `n/a (no guest sends; the failures are other mail)` |
+
+Amended input hashes (sha256, first 16), replacing the table above for the run:
+
+| Version | irc-windows-real | irc-windows-nov | synth-heldout |
+|---|---|---|---|
+| V1 | 5d2cb32eb2712f4e | ec34e7ed9c9a6b3f | 4be9d8c944427a96 |
+| V2 | de52dd6ce67dc2b1 | 9b8fabe2a386ce7c | 68fc1434f52fac14 |
+| V3 | dce5546177283a02 | b297144a804c7861 | f22f059b5b9e8e2d |
+
+Predictions on record before the run (advisors' judgement, not measurements), as the chance of 0
+newly wrong in the strict zone: the worker V1 0.4, V2 0.6, V3 0.25 (on the unamended wording); GLM's
+P4 sub-report V1 0.55, V2 0.65, V3 0.50. Both name the made-up "5 sends, all failed" genuine window
+(base 0.97) as the main risk, and the worker expects "strict clean, band breached" as the likeliest
+result. GLM adds that a base self-flip in a byte-identical set (session 0.94, guest line 0.91) would
+count against all three versions at once; the report names such rows as base noise.
 
 ## 3. How they are judged (fixed before any run)
 

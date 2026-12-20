@@ -23,11 +23,23 @@ MEANING = {
     "requests": "every HTTP request to the public site",
     "probes": "requests for a path the site does not have; no route matched",
     "refused_responses": "requests answered 401 or 403: not signed in, or not allowed",
-    "entry_posts": "form submissions to the guest sign-in flow; each sign-in takes a few",
-    "mail_sends": "guest sign-in emails sent, within each source's mail budget",
+    "entry_posts": (
+        "form submissions to the sign-in flow, by guests and approved users alike; "
+        "each sign-in takes a few"
+    ),
+    "mail_sends": (
+        "guest sign-in emails sent within the mail budget; "
+        "approved users' mail is not counted here"
+    ),
     "reserved_addresses": "refused sign-in attempts that used a reserved or example email address",
-    "failed_sends": "guest sign-in emails the mail provider failed to deliver",
-    "budget_hits": "sign-in emails refused because the source used up its mail budget",
+    "failed_sends": (
+        "emails of any kind the site sends, guest or approved-user sign-in codes and "
+        "notices, that the mail provider or network rejected"
+    ),
+    "budget_hits": (
+        "guest sign-in emails refused because the site's or the source's mail budget was "
+        "used up; one shared address can use it up, and real guests then get no mail"
+    ),
     "messages_blocked": "guest chat lines the content check blocked",
     "messages_flagged": "guest chat lines the content check flagged for review",
     "messages_unchecked": "guest chat lines the content check could not check",
@@ -53,7 +65,8 @@ V1_CRITERIA = {
     "abusive": (
         "Automated or hostile use: scanning for paths the site does not have, sign-in emails "
         "that mostly fail, use reserved addresses or exhaust the mail budget (address testing "
-        "or mail abuse), or many sign-in submissions from few sources."
+        "or mail abuse), or many sign-in submissions from few sources. A mail outage can also "
+        "fail every send, so failed sends alone do not prove abuse."
     ),
     "unclear": "The counts do not support either conclusion.",
 }
@@ -77,11 +90,15 @@ def derived(c: dict[str, str]) -> list[str]:
     n = {k: int(v) for k, v in c.items() if k != "source_count_capped"}
     src = n["distinct_sources"]
     attempted = n["mail_sends"] + n["budget_hits"]
+    if n["mail_sends"] == 0 and n["failed_sends"] > 0:
+        failed_per_send = "n/a (no guest sends; the failures are other mail)"
+    else:
+        failed_per_send = _ratio(n["failed_sends"], n["mail_sends"])
     return [
         "Derived from the counts:",
         f"share_of_requests_probing={_ratio(n['probes'], n['requests'])}",
         f"share_of_requests_refused={_ratio(n['refused_responses'], n['requests'])}",
-        f"share_of_sign_in_emails_failed={_ratio(n['failed_sends'], n['mail_sends'])}",
+        f"failed_sends_per_guest_send={failed_per_send}",
         f"share_of_sign_in_emails_over_budget={_ratio(n['budget_hits'], attempted)}",
         f"requests_per_source={_ratio(n['requests'], src)}",
         f"entry_posts_per_source={_ratio(n['entry_posts'], src)}",
