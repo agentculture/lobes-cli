@@ -46,6 +46,7 @@ UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened
 | 07:21:13-07:23:21 | Sweep lane (all five adapters registered) ran the 88 windows per model; lane removed. Live decider restarts 0, memory guard never fired, minimum available memory 6667 MiB. Training data deleted from spark2; private eval inputs deleted from the Orin. |
 | 07:24 | Judged both arms at 9906efdd's rules: both refused (section 6). **The sweep is invalid for the adapters**: a generator bug (lobes) kept every request's `model` at the base, so all six columns are the base (section 6.4). |
 | 07:27:01 | Cross-reviews started, advice only, 30-min budget, public inputs only (this ledger, the v7 code diff, both configs, the base sweep column, the other advisor's proposal): GLM continues its earlier opencode session, the worker its own. Each reviews both arms and the other's advice. |
+| 07:34:04 | Worker review delivered (inside budget; kept on the workstation). GLM's did not run: the workstation gateway refused `cortex` as not served here, because spark, the mesh member that advertises it, has been off the tailnet for about 6 h (Wi-Fi dropped: no default route, both radios disconnected; GLM itself healthy on spark2). Needs a Wi-Fi reset on spark with sudo by the operator. |
 
 ## 1. The two arms
 
