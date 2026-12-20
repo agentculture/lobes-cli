@@ -22,6 +22,8 @@
 
 ## 0. Action log
 
+Times are UTC; where a row and a commit disagree, the commit time (`git log`) is the record. Rows for 18:14, 18:54, 18:59 and 20:11 were corrected from commit times on 2026-12-20.
+
 | UTC | Action |
 |---|---|
 | 17:05 | Operator chose option A (stop fine-tuning, keep the base) and asked for prompt and context work; approved (a) writing and pre-registering three versions, (b) running them on the live Orin decider, (c) both advisors reviewing them first. |
@@ -29,14 +31,14 @@
 | 17:10:58 | Both advisors launched on the review (brief 3: accuracy, leakage and lean, derived numbers, predictions, changes), 20-minute budget, advice only, public inputs only. Their sessions from v7 continued. |
 | 17:16 | The worker's review delivered (`worker-ask/prompt-review/review.md`): one counter meaning wrong (`failed_sends`), V1's abusive description reads failed sends only as abuse, the failed-mail ratio mismatched; five edits proposed. |
 | 18:05 | The `failed_sends` scope checked in irc-lens `mail.py`: `send_with_alert` feeds the counter on any provider or network rejection, for guest codes, approved users' sign-in codes, notices, set-password and deletion mail. GLM's P1 sub-report agrees. |
-| 18:20 | Operator: continue without GLM (its run left alone, not used); the worker is the default advisor. Section 2.1 amendment applied before any run; generator sha256 `5599f574eae1ea26`. |
+| 18:14 | Operator: continue without GLM (its run left alone, not used); the worker is the default advisor. Section 2.1 amendment applied before any run; generator sha256 `5599f574eae1ea26`. |
 | 18:14:16 | Run started on the live `decider:general` (workstation to the Orin's gateway); decider restarts 0, up since 2026-12-18 12:30. |
 | 18:17 | GLM's review run stopped at the operator's request (`opencode` process ended with SIGTERM after 1 h 08 min); its partial sub-reports are kept in the scratchpad, unused. |
 | 18:45:11 | Run done: 2,072 rows, 0 errors; decider restarts 0 before and after. Judged with `scripts/clef_lora/judge.py`: V1, V2, V3 all refused (section 5). Private run files stay on the workstation. |
-| 19:05 | Post-hoc re-read (5.1), not a verdict: irc-lens asks the decider only after a fixed rule fires and uses the answer as advisory text on the alert; results split by whether a window would fire a rule. |
-| 19:35 | Operator approved (1) committing a gate change that scores only rule-firing windows and (2) a re-run. Committed here before any request: `scope_to_rule_firing` + `judge.py --scope-requests`, V4 added (section 6). Full suite: 1 failure, `test_gateway_pool_saturation.py::test_the_engine_plumbing_is_gone_from_the_server_module`, which fails identically without this change. |
+| 18:54 | Post-hoc re-read (5.1), not a verdict: irc-lens asks the decider only after a fixed rule fires and uses the answer as advisory text on the alert; results split by whether a window would fire a rule. |
+| 18:59 | Operator approved (1) committing a gate change that scores only rule-firing windows and (2) a re-run. Committed here before any request: `scope_to_rule_firing` + `judge.py --scope-requests`, V4 added (section 6). Full suite: 1 failure, `test_gateway_pool_saturation.py::test_the_engine_plumbing_is_gone_from_the_server_module`, which fails identically without this change. |
 | 18:59:33-19:05:40 | Re-run: base, V1, V4 on the window sets, 984 rows, 0 errors, decider restarts 0. The base and V1 reproduced section 5's probabilities exactly on all three sets. Judged with `--scope-requests`: V1 and V4 refused (section 7). |
-| 19:40 | Operator approved A3-b (A3 counts only the caller sets a change touches) and chose A4-b (keep A4 at 0.9; V4 recorded as refused on A4 but an improvement; the operator decides on V4). A3-b committed (`a3_sets`, `touched_sets`, `judge.py --adapter-requests`); V1, V2, V4 re-read under it (section 8). |
+| 20:11 | Operator approved A3-b (A3 counts only the caller sets a change touches) and chose A4-b (keep A4 at 0.9; V4 recorded as refused on A4 but an improvement; the operator decides on V4). A3-b committed (`a3_sets`, `touched_sets`, `judge.py --adapter-requests`); V1, V2, V4 re-read under it (section 8). |
 
 ## 1. What the decider is sent today
 
@@ -111,7 +113,7 @@ Input hashes (sha256, first 16):
 | V2 | 510dea214ffccaba | b84ff2ef2e8afcd7 | 1daf54a4f0ccf775 |
 | V3 | 6966c437ddd9afad | 262a3c7577d01790 | c89f2ab51649b03b |
 
-### 2.1 Amendment, before any run (18:20)
+### 2.1 Amendment, before any run (18:14)
 
 The worker's review (GLM's P1 agrees on the first point) found one meaning wrong against the code and
 V1 leaning on a signal the code treats as an outage. These edits are applied; nothing else changes.
@@ -198,7 +200,7 @@ What it shows:
   unclear 0.51) and five near-tie genuine-to-unclear moves; one mail-abuse window fixed; synthetic
   recall 0.43, so ratios alone add little.
 
-### 5.1 Re-read after the verdict: which windows irc-lens actually sends (19:05)
+### 5.1 Re-read after the verdict: which windows irc-lens actually sends (18:54)
 
 **This is a re-read, not a verdict; section 5 stands.** It was not pre-registered.
 
@@ -228,7 +230,7 @@ sample that fires a rule is small (13 labelled windows), and the synthetic set c
 families the wording describes. Scoring only rule-firing windows is a rule change: it would have to
 be committed before a new run, never applied to V1-V3 as a pass.
 
-## 6. Rule-firing scope and the re-run (committed before the re-run, 19:35)
+## 6. Rule-firing scope and the re-run (committed before the re-run, 18:59:19)
 
 **Gate change (operator decision, approved).** `lobes/decider_adapter.py` gains
 `IRC_LENS_RULE_THRESHOLDS` (irc-lens's defaults: refused_responses 50, entry_posts 10,
@@ -288,7 +290,7 @@ not a verdict): A2' 0 newly wrong, made-up rule-firing 6/9 (1 mail-abuse fixed),
 No rule is changed here. Whether A3 should count only the question type a change touches, and
 whether 0.85 recall is enough, are operator decisions, to be committed before any further run.
 
-## 8. A3-b and A4-b (operator decisions, 19:40)
+## 8. A3-b and A4-b (operator decisions, 20:11)
 
 **A3-b, committed.** A3 counts only the caller sets a change touches: every caller set for an
 adapter; for a request change, the sets whose request files differ byte for byte
