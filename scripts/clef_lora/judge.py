@@ -1,10 +1,15 @@
 """Judge a decider adapter with the committed ADAPTER_RULES (lobes/decider_adapter.py).
 
-    uv run python scripts/clef_lora/judge.py RUN_DIR [--out report.json]
+    uv run python scripts/clef_lora/judge.py RUN_DIR [--out report.json] [--scope-requests DIR]
 
 RUN_DIR holds run_eval.sh's outputs: run-<set>__base.jsonl and run-<set>__adapter.jsonl for
 every set in REQUIRED_SETS, plus FRESH_SET (A5) once fresh real windows exist; without it, an
 adapter that passes A1-A4 is held, not accepted. The verdict comes from the rules; this script only prints it.
+
+--scope-requests DIR (from 2026-12-20, prompt-context re-run): DIR holds the request files
+(<set>__base.jsonl, as sent); the threat-window sets are scored only on windows whose request
+fires an irc-lens fixed rule (lobes.decider_adapter.scope_to_rule_firing). Without it, every
+window counts, as for irc-v1 .. irc-v7 and V1-V3.
 """
 
 from __future__ import annotations
@@ -16,7 +21,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from lobes.decider_adapter import FRESH_SET, REQUIRED_SETS, judge  # noqa: E402
+from lobes.decider_adapter import (  # noqa: E402
+    FRESH_SET,
+    REQUIRED_SETS,
+    WINDOW_SETS,
+    fires_irc_lens_rule,
+    judge,
+    scope_to_rule_firing,
+)
 from lobes.decider_calibration import load_run  # noqa: E402
 
 
@@ -24,6 +36,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("run_dir")
     ap.add_argument("--out")
+    ap.add_argument("--scope-requests")
     a = ap.parse_args(argv)
     d = Path(a.run_dir)
     base, adapter = {}, {}
@@ -32,7 +45,21 @@ def main(argv: list[str] | None = None) -> int:
             path = d / f"run-{name}__{arm}.jsonl"
             if path.exists():
                 into[name] = load_run(path)
+    if a.scope_requests:
+        firing = {}
+        for name in WINDOW_SETS:
+            path = Path(a.scope_requests) / f"{name}__base.jsonl"
+            if name in base and not path.exists():
+                raise SystemExit(f"missing request file {path}")
+            if path.exists():
+                rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+                firing[name] = {r["id"] for r in rows if fires_irc_lens_rule(r["record"]["state"])}
+        base = scope_to_rule_firing(base, firing)
+        adapter = scope_to_rule_firing(adapter, firing)
+        print("scope: rule-firing windows " + ", ".join(f"{k} {len(v)}" for k, v in firing.items()))
     report = judge(base, adapter)
+    if a.scope_requests:
+        report["scope"] = "irc-lens rule-firing windows"
     if a.out:
         Path(a.out).write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
     for name, c in report.get("sets", {}).items():

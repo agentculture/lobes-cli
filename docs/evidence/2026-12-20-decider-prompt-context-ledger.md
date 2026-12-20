@@ -28,6 +28,7 @@
 | 18:17 | GLM's review run stopped at the operator's request (`opencode` process ended with SIGTERM after 1 h 08 min); its partial sub-reports are kept in the scratchpad, unused. |
 | 18:45:11 | Run done: 2,072 rows, 0 errors; decider restarts 0 before and after. Judged with `scripts/clef_lora/judge.py`: V1, V2, V3 all refused (section 5). Private run files stay on the workstation. |
 | 19:05 | Post-hoc re-read (5.1), not a verdict: irc-lens asks the decider only after a fixed rule fires and uses the answer as advisory text on the alert; results split by whether a window would fire a rule. |
+| 19:35 | Operator approved (1) committing a gate change that scores only rule-firing windows and (2) a re-run. Committed here before any request: `scope_to_rule_firing` + `judge.py --scope-requests`, V4 added (section 6). Full suite: 1 failure, `test_gateway_pool_saturation.py::test_the_engine_plumbing_is_gone_from_the_server_module`, which fails identically without this change. |
 
 ## 1. What the decider is sent today
 
@@ -218,3 +219,27 @@ So on the windows irc-lens sends, V1 and V3 lose nothing and raise synthetic abu
 sample that fires a rule is small (13 labelled windows), and the synthetic set comes from the same
 families the wording describes. Scoring only rule-firing windows is a rule change: it would have to
 be committed before a new run, never applied to V1-V3 as a pass.
+
+## 6. Rule-firing scope and the re-run (committed before the re-run, 19:35)
+
+**Gate change (operator decision, approved).** `lobes/decider_adapter.py` gains
+`IRC_LENS_RULE_THRESHOLDS` (irc-lens's defaults: refused_responses 50, entry_posts 10,
+reserved_addresses 1, failed_sends 1, budget_hits 1), `fires_irc_lens_rule` and
+`scope_to_rule_firing`; `scripts/clef_lora/judge.py --scope-requests DIR` applies it. The
+threat-window sets (`irc-windows-real`, `irc-windows-nov`, `synth-heldout`, `irc-windows-fresh`)
+keep only windows whose request fires a rule; guest lines, session and probe are untouched. Every
+threshold in `ADAPTER_RULES` is unchanged. It is never applied to irc-v1 .. irc-v7, nor to V1-V3
+as a verdict (section 5 stands).
+
+**V4 (written after V1-V3 were judged, so shaped by them):** V1 with one change, the genuine
+description: "Ordinary or quiet use: page views, including windows with no sign-ins at all, a few
+guest sign-ins (some entry posts and sign-in emails per source), and the occasional refused or
+missing page that browsers and sign-in redirects produce." Generator sha256 `c8c8f234d0c3f4d9`
+(V1-V3 regenerate byte-identical). V4 inputs: irc-windows-real `81fdcc59d5194c1b`,
+irc-windows-nov `e5a71a1bb1c112a6`, synth-heldout `058bc212a6264aa0`.
+
+**The re-run:** the base, V1 and V4 on the three window sets (984 requests), on the live
+`decider:general`, same path as section 4. `irc-lines`, `session` and `probe` reuse section 5's
+base run and base repeat (byte-identical requests, shown deterministic). Judged with
+`--scope-requests`, V1 and V4 each; the verdict comes from the rules as committed here. A pass is a
+hold until fresh windows (A5).

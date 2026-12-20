@@ -4,7 +4,7 @@
 
 SRC_DIR holds the v7 eval inputs (<set>__base.jsonl). Only records whose questions are exactly
 {threat_verdict} and whose state is irc-lens's count block are rewritten; every other record is
-copied byte-identical. Writes OUT_DIR/<variant>/<set>__adapter.jsonl for V1, V2, V3, and
+copied byte-identical. Writes OUT_DIR/<variant>/<set>__adapter.jsonl for V1-V4, and
 OUT_DIR/base/<set>__base.jsonl (an unchanged copy).
 """
 
@@ -70,6 +70,16 @@ V1_CRITERIA = {
     ),
     "unclear": "The counts do not support either conclusion.",
 }
+# V4 (2026-12-20, after V1-V3 were judged): V1 with a genuine description that also covers quiet
+# windows; V1-V3 turned quiet genuine windows "unclear" because the old one did not fit them.
+V4_CRITERIA = {
+    **V1_CRITERIA,
+    "genuine": (
+        "Ordinary or quiet use: page views, including windows with no sign-ins at all, a few "
+        "guest sign-ins (some entry posts and sign-in emails per source), and the occasional "
+        "refused or missing page that browsers and sign-in redirects produce."
+    ),
+}
 
 
 def parse(state: str) -> dict[str, str]:
@@ -128,7 +138,7 @@ def rewrite(record: dict, variant: str) -> dict:
     assert list(c) == list(MEANING), list(c)
     rec = json.loads(json.dumps(record))
     tq = rec["questions"]["threat_verdict"]
-    if variant == "V1":
+    if variant in ("V1", "V4"):
         rec["state"] = state_v1(c)
     elif variant == "V2":
         rec["state"] = state_v2(c)
@@ -137,6 +147,9 @@ def rewrite(record: dict, variant: str) -> dict:
     if variant in ("V1", "V3"):
         tq["instructions"] = V1_INSTRUCTIONS
         tq["criteria"] = dict(V1_CRITERIA)
+    if variant == "V4":
+        tq["instructions"] = V1_INSTRUCTIONS
+        tq["criteria"] = dict(V4_CRITERIA)
     return rec
 
 
@@ -147,7 +160,7 @@ def main() -> int:
         raw = (src / f"{name}__base.jsonl").read_bytes()
         (out / "base" / f"{name}__base.jsonl").write_bytes(raw)
         rows = [json.loads(line) for line in raw.decode().splitlines()]
-        for v in ("V1", "V2", "V3"):
+        for v in ("V1", "V2", "V3", "V4"):
             (out / v).mkdir(exist_ok=True)
             changed = 0
             with open(out / v / f"{name}__adapter.jsonl", "w", encoding="utf-8") as fh:

@@ -45,6 +45,14 @@ re-runs disagree, so those rows are a near-tie band with three limits instead of
 
 Every near-tie flip is listed in the report. A5 keeps its zero rule unchanged.
 
+Rule-firing scope (operator decision 2026-12-20, committed before the prompt-context re-run and
+never applied to ``irc-v1`` .. ``irc-v7`` or prompt versions V1-V3 as a verdict): irc-lens asks the
+decider about a threat window only after one of its fixed rules fires
+(:data:`IRC_LENS_RULE_THRESHOLDS`, irc-lens's defaults), so a window that fires none is never sent
+in production. With :func:`scope_to_rule_firing`, the threat-window sets (:data:`WINDOW_SETS`) keep
+only the windows that fire a rule; guest lines, the session set and the probe set are untouched,
+since every one of those is sent. The thresholds above apply unchanged to what is left.
+
 Stdlib only.
 """
 
@@ -84,6 +92,59 @@ FRESH_RULES = {
     # ... and no answer the base got right on them may turn wrong.
     "fresh_max_newly_wrong": 0,
 }
+
+
+WINDOW_SETS = ("irc-windows-real", "irc-windows-nov", "synth-heldout", FRESH_SET)
+# irc-lens's fixed threat rules (its config defaults): a window is assessed when any count reaches
+# its threshold (irc-lens ``rules.py`` / ``config.py``).
+IRC_LENS_RULE_THRESHOLDS = {
+    "refused_responses": 50,
+    "entry_posts": 10,
+    "reserved_addresses": 1,
+    "failed_sends": 1,
+    "budget_hits": 1,
+}
+_COUNTS_HEADER = "15-minute public traffic counts:"
+
+
+def fires_irc_lens_rule(state: str) -> bool:
+    """True when a threat window's count block reaches any of irc-lens's fixed-rule thresholds."""
+    lines = state.split("\n")
+    if not lines or lines[0] != _COUNTS_HEADER:
+        raise ValueError("not an irc-lens threat window state")
+    counts = {}
+    for line in lines[1:]:
+        if line.startswith("Derived from the counts:"):
+            break
+        key, _, rest = line.partition("=")
+        value = rest.split(" ", 1)[0]
+        if key in IRC_LENS_RULE_THRESHOLDS:
+            counts[key] = int(value)
+    missing = set(IRC_LENS_RULE_THRESHOLDS) - set(counts)
+    if missing:
+        raise ValueError(f"threat window state lacks {sorted(missing)}")
+    return any(counts[k] >= v for k, v in IRC_LENS_RULE_THRESHOLDS.items())
+
+
+def scope_to_rule_firing(
+    runs: Mapping[str, list[Question]], firing: Mapping[str, set[str]]
+) -> dict[str, list[Question]]:
+    """Keep only the rule-firing windows of every window set; other sets pass through unchanged.
+
+    ``firing`` maps a window set's name to the record ids (the part of a qid before ``#``) whose
+    request fires an irc-lens rule. A window set present in ``runs`` but absent from ``firing`` is
+    an error, so a set is never judged unscoped by accident.
+    """
+    out = {}
+    for name, qs in runs.items():
+        if name not in WINDOW_SETS:
+            out[name] = qs
+            continue
+        if name not in firing:
+            raise ValueError(f"no rule-firing ids for window set {name}")
+        keep = firing[name]
+        out[name] = [x for x in qs if x.qid.split("#", 1)[0] in keep]
+    return out
 
 
 def _answers(qs: list[Question]) -> dict[str, tuple[str, str]]:

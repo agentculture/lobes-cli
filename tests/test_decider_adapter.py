@@ -4,15 +4,21 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from lobes.decider_adapter import (
     ADAPTER_RULES,
     FRESH_RULES,
     FRESH_SET,
+    IRC_LENS_RULE_THRESHOLDS,
     REQUIRED_SETS,
+    WINDOW_SETS,
     compare,
+    fires_irc_lens_rule,
     judge,
     load_runs,
     near_ties,
+    scope_to_rule_firing,
 )
 from lobes.decider_calibration import Question
 
@@ -221,3 +227,84 @@ def test_near_ties_counts_the_band():
     )
     assert t["strict_newly_wrong"] == ["b"] and t["near_tie_rows"] == 1
     assert t["near_tie_newly_wrong"][0]["wrong_margin"] == 0.2 and t["mean_drift"] == 0.2
+
+
+# --- rule-firing scope (2026-12-20, before the prompt-context re-run) ---
+
+_COUNTS = (
+    "requests probes refused_responses entry_posts mail_sends reserved_addresses failed_sends "
+    "budget_hits messages_blocked messages_flagged messages_unchecked distinct_sources"
+).split()
+
+
+def window_state(meanings: bool = False, derived: bool = False, **counts: int) -> str:
+    lines = ["15-minute public traffic counts:"]
+    for k in _COUNTS:
+        lines.append(f"{k}={counts.get(k, 0)}" + (" (what it means)" if meanings else ""))
+    lines.append("source_count_capped=false")
+    if derived:
+        lines += ["Derived from the counts:", "failed_sends_per_guest_send=n/a"]
+    return "\n".join(lines)
+
+
+def test_the_irc_lens_thresholds_are_pinned():
+    assert IRC_LENS_RULE_THRESHOLDS == {
+        "refused_responses": 50,
+        "entry_posts": 10,
+        "reserved_addresses": 1,
+        "failed_sends": 1,
+        "budget_hits": 1,
+    }
+    assert set(WINDOW_SETS) == {"irc-windows-real", "irc-windows-nov", "synth-heldout", FRESH_SET}
+
+
+def test_a_quiet_window_fires_no_rule():
+    assert not fires_irc_lens_rule(window_state(requests=40, probes=3, refused_responses=49))
+    assert not fires_irc_lens_rule(window_state(entry_posts=9, mail_sends=4))
+
+
+def test_each_threshold_fires_at_its_value():
+    for key, value in IRC_LENS_RULE_THRESHOLDS.items():
+        assert fires_irc_lens_rule(window_state(**{key: value}))
+
+
+def test_meanings_and_derived_lines_do_not_change_the_answer():
+    assert fires_irc_lens_rule(window_state(meanings=True, derived=True, failed_sends=1))
+    assert not fires_irc_lens_rule(window_state(meanings=True, derived=True, probes=5))
+
+
+def test_a_state_that_is_not_a_window_raises():
+    with pytest.raises(ValueError):
+        fires_irc_lens_rule("Task: refactor the gateway")
+    with pytest.raises(ValueError):
+        fires_irc_lens_rule("15-minute public traffic counts:\nrequests=3")
+
+
+def test_scope_keeps_only_firing_windows_and_leaves_other_sets():
+    runs = {
+        "irc-windows-real": [
+            q("w1#threat_verdict", "genuine", "genuine"),
+            q("w2#threat_verdict", "genuine", "abusive"),
+        ],
+        "irc-lines": [q("l1#guest_line", "genuine", "abusive")],
+    }
+    out = scope_to_rule_firing(runs, {"irc-windows-real": {"w1"}})
+    assert [x.qid for x in out["irc-windows-real"]] == ["w1#threat_verdict"]
+    assert out["irc-lines"] is runs["irc-lines"]
+
+
+def test_scope_refuses_a_window_set_without_ids():
+    with pytest.raises(ValueError):
+        scope_to_rule_firing({"synth-heldout": [q("s1#threat_verdict", "abusive", "abusive")]}, {})
+
+
+def test_a_flip_on_a_quiet_window_no_longer_counts_once_scoped():
+    base, adapter = good_sets(False), good_sets(True)
+    adapter["irc-windows-real"] = adapter["irc-windows-real"] + [q("quiet", "genuine", "abusive")]
+    base["irc-windows-real"] = base["irc-windows-real"] + [q("quiet", "genuine", "genuine")]
+    assert not judge(base, adapter)["checks"]["A2 caller answers newly wrong"]["passes"]
+    firing = {
+        s: {x.qid.split("#", 1)[0] for x in base[s]} - {"quiet"} for s in WINDOW_SETS if s in base
+    }
+    scoped = judge(scope_to_rule_firing(base, firing), scope_to_rule_firing(adapter, firing))
+    assert scoped["checks"]["A2 caller answers newly wrong"]["passes"]
