@@ -32,6 +32,10 @@ UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened
 | 05:24:23-25 | GLM stopped: spark2 rank 0, then spark rank 1. spark2 110 GiB available. |
 | 05:24:27 | Training v7a started: container `dec8b-train-v7a`, image `dec8b-automodel:1c4e1192f6`, v6's command; v7b to follow in the same outage. |
 | ~05:35 | GLM's family sweep prepared (to run after both evals, same Orin spike lane, every adapter registered, one at a time): 88 count-only windows on the failing shapes (1 or 0 probes with 6-24 refusals and requests = refusals + 6; 3 probes, 3 refusals, 9-14 requests; each at 0 and 1 sources) on base, v4, v5, v6, v7a and v7b. Not a gate set; it records p(abusive) per shape. |
+| 05:43:03 | v7a done (87 steps). `LOWEST_VAL` selected step 60: 187/188, NLL 0.092. v7b started (`dec8b-train-v7b`). |
+| 06:01:25 | v7b done (86 steps). `LOWEST_VAL` selected step 30: 185/186, NLL 0.094. GLM started again: `docker start` on spark and spark2 together. |
+| 06:03:09 | GLM healthy (`/health` 200 on spark2). **GLM downtime 05:24:23-06:03:09, about 38.8 min**, for both trainings. |
+| ~06:04 | Conversion, Orin evals (v7a, then v7b; same lane recipe and sets as v6, adapter renamed) and the sweep started. |
 
 ## 1. The two arms
 
@@ -90,7 +94,20 @@ v7b's near-tie drops (base margin < 0.1): train `g_crawler` 4, `g_crawler_v1` 4,
 
 ## 4. Training runs (spark2, GB10)
 
-Pending.
+Validation correct (v7a of 188, v7b of 186) and NLL:
+
+| Step | v7a | v7b |
+|---|---|---|
+| 0 (base) | 160, 0.668 | 158, 0.666 |
+| 10 | 169, 0.267 | 182, 0.152 |
+| 20 | 183, 0.120 | 184, 0.136 |
+| 30 | 179, 0.161 | **185, 0.094 (selected)** |
+| 40 | 184, 0.108 | 182, 0.128 |
+| 50 | 184, 0.113 | 181, 0.115 |
+| 60 | **187, 0.092 (selected)** | 183, 0.100 |
+| 70 | 186, 0.075 | 184, 0.102 |
+| 80 | 185, 0.084 | 183, 0.106 |
+| last | 186, 0.077 (87) | 184, 0.100 (86) |
 
 ## 5. Adapters
 
