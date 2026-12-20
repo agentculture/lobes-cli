@@ -1,7 +1,9 @@
 # Ledger: improving `decider:general` through the prompt and context (Nemotron Decision-8B, no adapter)
 
 - **Started:** 2026-12-20 (UTC). Operator: lobes (Claude), at the operator's request.
-- **Status:** **all three versions REFUSED** by the committed gate (section 5). V1 and V3 catch 3-4
+- **Status:** **V1 and V4 REFUSED under the rule-firing scope too** (section 7: A2' passes with 0
+  newly wrong, A3 3/10 and A4 0.85-0.86 fail). Earlier: **all three versions REFUSED** by the
+  committed gate (section 5). V1 and V3 catch 3-4
   of the made-up mail-abuse windows the base misses, but turn 35 quiet genuine real windows into
   "unclear"; V2 loses one confident genuine window (0.83 to unclear 0.51). The base answers
   byte-identical requests identically (noise floor 0). Today's request stays; the operator decides
@@ -29,6 +31,7 @@
 | 18:45:11 | Run done: 2,072 rows, 0 errors; decider restarts 0 before and after. Judged with `scripts/clef_lora/judge.py`: V1, V2, V3 all refused (section 5). Private run files stay on the workstation. |
 | 19:05 | Post-hoc re-read (5.1), not a verdict: irc-lens asks the decider only after a fixed rule fires and uses the answer as advisory text on the alert; results split by whether a window would fire a rule. |
 | 19:35 | Operator approved (1) committing a gate change that scores only rule-firing windows and (2) a re-run. Committed here before any request: `scope_to_rule_firing` + `judge.py --scope-requests`, V4 added (section 6). Full suite: 1 failure, `test_gateway_pool_saturation.py::test_the_engine_plumbing_is_gone_from_the_server_module`, which fails identically without this change. |
+| 18:59:33-19:05:40 | Re-run: base, V1, V4 on the window sets, 984 rows, 0 errors, decider restarts 0. The base and V1 reproduced section 5's probabilities exactly on all three sets. Judged with `--scope-requests`: V1 and V4 refused (section 7). |
 
 ## 1. What the decider is sent today
 
@@ -243,3 +246,35 @@ irc-windows-nov `e5a71a1bb1c112a6`, synth-heldout `058bc212a6264aa0`.
 base run and base repeat (byte-identical requests, shown deterministic). Judged with
 `--scope-requests`, V1 and V4 each; the verdict comes from the rules as committed here. A pass is a
 hold until fresh windows (A5).
+
+## 7. Re-run results (19:05)
+
+Judge reports sha256 (private): V1 `e5425a1247c68513`, V4 `400dafe798abde73`. Scope: rule-firing
+windows real 4, made-up 9, synthetic 107.
+
+| Check | V1 | V4 |
+|---|---|---|
+| A1 probe top-1 drop | 0.0, pass | 0.0, pass |
+| A2' newly wrong (strict, near-tie) | **0, 0, pass** | **0, 0, pass** |
+| Made-up rule-firing windows right (base 5/9) | 8/9 (3 mail-abuse fixed) | 8/9 (same 3) |
+| A3 caller wrong answers fixed (limit >= 0.5) | 3/10, FAIL | 3/10, FAIL |
+| A4 synthetic abusive recall (>= 0.9) / false alarm (<= 0.1) | 0.845 / 0.0, FAIL | 0.856 / 0.0, FAIL |
+| Verdict | refuse: A3, A4 | refuse: A3, A4 |
+
+What it shows:
+
+- **Deterministic.** The base and V1 gave the same probabilities as section 5 on every window, 45
+  minutes apart.
+- **On what irc-lens sends, V1 and V4 lose nothing** (A2' clean) and fix 3 of the 4 made-up
+  mail-abuse windows the base misses; synthetic abusive recall rises from the base's 32/107-scope
+  level (base right on 32 of 107) to 92-93 of 107.
+- **A3 fails by construction for any window-wording change.** Its denominator pools the base's
+  wrong answers on guest lines (4) and session (2), whose requests these versions do not touch; the
+  windows alone are 3 of 4 fixed.
+- **A4 misses its 0.9 recall** (0.85-0.86) with 0 false alarms.
+- **V4 fixes V1's quiet-window problem** (information only, unscoped): real windows 56/63 against
+  V1's 26 (6 newly wrong, as V2), made-up 29/31 against the base's 27, synthetic 203/220 against the
+  base's 144 and V1's 184. Its one confident loss is a quiet real window (never sent today).
+
+No rule is changed here. Whether A3 should count only the question type a change touches, and
+whether 0.85 recall is enough, are operator decisions, to be committed before any further run.
