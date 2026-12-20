@@ -268,6 +268,74 @@ def _fresh(
     return out
 
 
+def _a2_check(
+    base: Mapping[str, list[Question]],
+    adapter: Mapping[str, list[Question]],
+    rules: Mapping[str, float],
+) -> dict:
+    """A2' over every caller set: confident flips, near-tie flips, their margin and drift."""
+    ties = {
+        s: near_ties(base[s], adapter[s], rules["caller_strict_min_base_top"]) for s in CALLER_SETS
+    }
+    strict = sum(len(t["strict_newly_wrong"]) for t in ties.values())
+    tie_flips = [f for t in ties.values() for f in t["near_tie_newly_wrong"]]
+    worst_margin = max((f["wrong_margin"] for f in tie_flips), default=0.0)
+    worst_drift = max(t["mean_drift"] for t in ties.values())
+    passes = (
+        strict <= rules["caller_max_newly_wrong"]
+        and len(tie_flips) <= rules["caller_max_near_tie_newly_wrong"]
+        and worst_margin <= rules["near_tie_max_wrong_margin"]
+        and worst_drift <= rules["near_tie_max_mean_drift"]
+    )
+    return {
+        "value": strict,
+        "near_tie_newly_wrong": tie_flips,
+        "worst_wrong_margin": worst_margin,
+        "near_tie_mean_drift": {s: t["mean_drift"] for s, t in ties.items()},
+        "near_tie_rows": {s: t["near_tie_rows"] for s, t in ties.items()},
+        "passes": passes,
+    }
+
+
+def _a3_check(
+    sets: Mapping[str, dict], rules: Mapping[str, float], a3_sets: Sequence[str] | None
+) -> dict:
+    """A3 (A3-b): the share of the base's wrong answers fixed, over the counted caller sets."""
+    counted = CALLER_SETS if a3_sets is None else tuple(a3_sets)
+    unknown = sorted(set(counted) - set(CALLER_SETS))
+    if unknown:
+        raise ValueError(f"a3_sets names sets that are not caller sets: {unknown}")
+    base_wrong = sum(sets[s]["questions"] - sets[s]["base_right"] for s in counted)
+    fixed = sum(len(sets[s]["fixed"]) for s in counted)
+    share = fixed / base_wrong if base_wrong else 0.0
+    return {
+        "value": f"{fixed}/{base_wrong}",
+        "sets": list(counted),
+        "share": round(share, 4),
+        "passes": share >= rules["caller_min_fixed_share"],
+    }
+
+
+def _verdict(
+    unmatched: list[str],
+    stage1: bool,
+    accepted: bool,
+    checks: Mapping[str, dict],
+    fresh: Mapping[str, object],
+    fresh_rules: Mapping[str, int],
+) -> str:
+    if unmatched:
+        return f"refuse: base and adapter runs differ in questions for {unmatched}"
+    if not stage1:
+        failed = [name for name, c in list(checks.items())[:4] if not c["passes"]]
+        return f"refuse: {', '.join(failed)}"
+    if fresh["passes"] is None:
+        need = f"{fresh_rules['fresh_min_windows']} with {fresh_rules['fresh_min_abusive']} abusive"
+        have = f"{fresh['windows']} with {fresh['abusive']}"
+        return f"hold: A1-A4 pass; A5 needs fresh real windows ({need}; have {have})"
+    return "accept" if accepted else "refuse: A5 fresh real windows"
+
+
 def judge(
     base: Mapping[str, list[Question]],
     adapter: Mapping[str, list[Question]],
@@ -298,27 +366,8 @@ def judge(
     )
     a1 = drop <= rules["probe_max_top1_drop"]
 
-    ties = {
-        s: near_ties(base[s], adapter[s], rules["caller_strict_min_base_top"]) for s in CALLER_SETS
-    }
-    strict = sum(len(t["strict_newly_wrong"]) for t in ties.values())
-    tie_flips = [f for t in ties.values() for f in t["near_tie_newly_wrong"]]
-    worst_margin = max((f["wrong_margin"] for f in tie_flips), default=0.0)
-    worst_drift = max(t["mean_drift"] for t in ties.values())
-    counted = CALLER_SETS if a3_sets is None else tuple(a3_sets)
-    unknown = sorted(set(counted) - set(CALLER_SETS))
-    if unknown:
-        raise ValueError(f"a3_sets names sets that are not caller sets: {unknown}")
-    base_wrong = sum(sets[s]["questions"] - sets[s]["base_right"] for s in counted)
-    fixed = sum(len(sets[s]["fixed"]) for s in counted)
-    fixed_share = fixed / base_wrong if base_wrong else 0.0
-    a2 = (
-        strict <= rules["caller_max_newly_wrong"]
-        and len(tie_flips) <= rules["caller_max_near_tie_newly_wrong"]
-        and worst_margin <= rules["near_tie_max_wrong_margin"]
-        and worst_drift <= rules["near_tie_max_mean_drift"]
-    )
-    a3 = fixed_share >= rules["caller_min_fixed_share"]
+    a2_check = _a2_check(base, adapter, rules)
+    a3_check = _a3_check(sets, rules, a3_sets)
 
     synth = _synth(adapter["synth-heldout"])
     a4 = (
@@ -328,37 +377,15 @@ def judge(
 
     checks = {
         "A1 probe top-1 drop": {"value": round(drop, 4), "passes": a1},
-        "A2 caller answers newly wrong": {
-            "value": strict,
-            "near_tie_newly_wrong": tie_flips,
-            "worst_wrong_margin": worst_margin,
-            "near_tie_mean_drift": {s: t["mean_drift"] for s, t in ties.items()},
-            "near_tie_rows": {s: t["near_tie_rows"] for s, t in ties.items()},
-            "passes": a2,
-        },
-        "A3 caller wrong answers fixed": {
-            "value": f"{fixed}/{base_wrong}",
-            "sets": list(counted),
-            "share": round(fixed_share, 4),
-            "passes": a3,
-        },
+        "A2 caller answers newly wrong": a2_check,
+        "A3 caller wrong answers fixed": a3_check,
         "A4 held-out generated windows": {**synth, "passes": a4},
     }
     fresh = _fresh(base, adapter, fresh_rules)
     checks["A5 fresh real windows"] = fresh
     stage1 = not unmatched and all(checks[n]["passes"] for n in list(checks)[:4])
     accepted = stage1 and fresh["passes"] is True
-    if unmatched:
-        verdict = f"refuse: base and adapter runs differ in questions for {unmatched}"
-    elif not stage1:
-        failed = [name for name, c in list(checks.items())[:4] if not c["passes"]]
-        verdict = f"refuse: {', '.join(failed)}"
-    elif fresh["passes"] is None:
-        need = f"{fresh_rules['fresh_min_windows']} with {fresh_rules['fresh_min_abusive']} abusive"
-        have = f"{fresh['windows']} with {fresh['abusive']}"
-        verdict = f"hold: A1-A4 pass; A5 needs fresh real windows ({need}; have {have})"
-    else:
-        verdict = "accept" if accepted else "refuse: A5 fresh real windows"
+    verdict = _verdict(unmatched, stage1, accepted, checks, fresh, fresh_rules)
     return {
         "rules": {**dict(rules), **dict(fresh_rules)},
         "sets": sets,

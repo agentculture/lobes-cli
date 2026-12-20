@@ -40,3 +40,7 @@ ignores:
   # MD041 (first-line H1) is actively wrong here — a heading would be injected
   # into the prompt. SKILL.md itself is still linted; only `prompts/` is exempt.
   - ".claude/skills/**/prompts/**"
+  # The red-team agents' brief, sent verbatim as their prompt by run_agent.sh
+  # (same reason as prompts/ above); its sha256 is recorded in the A5 red-team
+  # ledger, so it must not be reformatted.
+  - "scripts/clef_lora/redteam/brief.md"
