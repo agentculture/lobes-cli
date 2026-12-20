@@ -1,9 +1,11 @@
 # Ledger: improving `decider:general` through the prompt and context (Nemotron Decision-8B, no adapter)
 
 - **Started:** 2026-12-20 (UTC). Operator: lobes (Claude), at the operator's request.
-- **Status:** **pre-registered and amended once, before any run** (section 2.1). Three request
-  versions (V1-V3) and the rules that judge them are fixed here before any of them is sent to the
-  decider.
+- **Status:** **all three versions REFUSED** by the committed gate (section 5). V1 and V3 catch 3-4
+  of the made-up mail-abuse windows the base misses, but turn 35 quiet genuine real windows into
+  "unclear"; V2 loses one confident genuine window (0.83 to unclear 0.51). The base answers
+  byte-identical requests identically (noise floor 0). Today's request stays; the operator decides
+  what follows.
 - **Why:** fine-tuning stopped after irc-v1 to irc-v7 were all refused
   (`2026-12-20-lora-irc-lens-v7-ledger.md`, decision 17:05). Every recipe moved the base's lines
   instead of keeping them. The model and its weights stay as they are; what changes is the text the
@@ -24,6 +26,7 @@
 | 18:20 | Operator: continue without GLM (its run left alone, not used); the worker is the default advisor. Section 2.1 amendment applied before any run; generator sha256 `5599f574eae1ea26`. |
 | 18:14:16 | Run started on the live `decider:general` (workstation to the Orin's gateway); decider restarts 0, up since 2026-12-18 12:30. |
 | 18:17 | GLM's review run stopped at the operator's request (`opencode` process ended with SIGTERM after 1 h 08 min); its partial sub-reports are kept in the scratchpad, unused. |
+| 18:45:11 | Run done: 2,072 rows, 0 errors; decider restarts 0 before and after. Judged with `scripts/clef_lora/judge.py`: V1, V2, V3 all refused (section 5). Private run files stay on the workstation. |
 
 ## 1. What the decider is sent today
 
@@ -149,3 +152,38 @@ count against all three versions at once; the report names such rows as base noi
 The live `decider:general` on the Orin, through the Orin's gateway (`X-Lobes-Model:
 decider:general`), sent from the workstation so the private sets are never written to the Orin's
 disk. No spike lane, no adapter, no GLM outage. About 2,070 requests in all: base 708, base repeat 380, each version 328.
+
+## 5. Results (18:45)
+
+All three **refused** (judge reports sha256 V1 `d5cbaeab36b6662b`, V2 `66853ab6fbf0f637`, V3
+`d5e4021784ab425f`; private, on the workstation).
+
+| Check | V1, meanings | V2, ratios | V3, both |
+|---|---|---|---|
+| A1 probe top-1 drop | 0.0, pass | 0.0, pass | 0.0, pass |
+| Real windows right (base 62/63) | 26 (36 newly wrong) | 56 (6 newly wrong) | 22 (40 newly wrong) |
+| Made-up windows right (base 27/31) | 13 (17 newly wrong, 3 fixed) | 27 (1 newly wrong, 1 fixed) | 12 (19 newly wrong, 4 fixed) |
+| A2' strict zone newly wrong (limit 0) | **29, FAIL** | **1, FAIL** | **25, FAIL** |
+| A2' near-tie newly wrong (limit 1) | 12 | 6 | 17 |
+| A3 caller wrong answers fixed (limit >= 0.5) | 3/11, FAIL | 1/11, FAIL | 4/11, FAIL |
+| A4 synthetic abusive recall (>= 0.9) / false alarm (<= 0.1) | 0.875 / 0.01, FAIL | 0.43 / 0.00, FAIL | 0.88 / 0.23, FAIL |
+| Guest lines, session, probe (byte-identical; base repeat) | 0 newly wrong, drift 0 | same | same |
+
+What it shows:
+
+- **The base is deterministic on identical requests.** The base repeat of `irc-lines`, `session`
+  and `probe` (380 rows) matched the base run exactly: 0 newly wrong and 0 near-tie drift. So every
+  change on the window sets is the wording, and A2''s noise-floor worry does not apply to
+  byte-identical requests on this lane.
+- **V1 and V3 fail by "unclear", not by "abusive".** Of their newly wrong real windows, 35 go
+  genuine to unclear (the rest abusive to unclear). V1's genuine description ("page views, a few
+  guest sign-ins ...") does not fit a quiet window with no sign-ins, and the model answers
+  "unclear", which the base almost never does on today's wording. Neither advisor predicted this;
+  both expected a lean toward "abusive". The feared "5 sends, all failed" window was not among the
+  losses that decide the result.
+- **The wording does reach the mail-abuse gap.** Every window V1-V3 fixed is a made-up
+  `mail_abuse` window (V1 3, V2 1, V3 4): the irc-lens#104 misses the base never catches on today's
+  wording. V1 and V3 also lift synthetic abusive recall from the base's level to 0.88.
+- **V2 is nearly neutral.** One confident loss (a real genuine window, base 0.83 genuine, to
+  unclear 0.51) and five near-tie genuine-to-unclear moves; one mail-abuse window fixed; synthetic
+  recall 0.43, so ratios alone add little.
