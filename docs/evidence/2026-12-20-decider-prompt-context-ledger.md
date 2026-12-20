@@ -40,7 +40,7 @@ Times are UTC; where a row and a commit disagree, the commit time (`git log`) is
 | 18:59 | Operator approved (1) committing a gate change that scores only rule-firing windows and (2) a re-run. Committed here before any request: `scope_to_rule_firing` + `judge.py --scope-requests`, V4 added (section 6). Full suite: 1 failure, `test_gateway_pool_saturation.py::test_the_engine_plumbing_is_gone_from_the_server_module`, which fails identically without this change. |
 | 18:59:33-19:05:40 | Re-run: base, V1, V4 on the window sets, 984 rows, 0 errors, decider restarts 0. The base and V1 reproduced section 5's probabilities on all 656 rows they repeated (V4 had no earlier run). Judged with `--scope-requests`: V1 and V4 refused (section 7). |
 | 20:11 | Operator approved A3-b (A3 counts only the caller sets a change touches) and chose A4-b (keep A4 at 0.9; V4 recorded as refused on A4 but an improvement; the operator decides on V4). A3-b committed (`a3_sets`, `touched_sets`, `judge.py --adapter-requests`); V1, V2, V4 re-read under it (section 8). |
-| 21:20 | PR #363 review (worker + author). Operator approved fixing the run-to-run claim and three gate edge cases (section 9); sections 0, 5 and 7 corrected. |
+| 21:23 | PR #363 review (worker + author). Operator approved fixing the run-to-run claim and three gate edge cases (section 9); sections 0, 5 and 7 corrected. |
 
 ## 1. What the decider is sent today
 
