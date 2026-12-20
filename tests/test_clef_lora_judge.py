@@ -90,13 +90,15 @@ def test_scoped_report_says_how_many_questions_scoping_kept(tmp_path):
 
 def test_changed_requests_that_fire_differently_are_refused(tmp_path):
     runs, base_req, adapter_req = _setup(tmp_path, adapter_fires={"irc-windows-nov": 1})
+    judge_script = _judge_module()
+    argv = [str(runs), "--scope-requests", str(base_req), "--adapter-requests", str(adapter_req)]
     with pytest.raises(SystemExit, match="fire rules on different windows"):
-        _judge_module().main(
-            [str(runs), "--scope-requests", str(base_req), "--adapter-requests", str(adapter_req)]
-        )
+        judge_script.main(argv)
 
 
 def test_adapter_requests_without_scope_requests_is_refused(tmp_path):
     runs, _, adapter_req = _setup(tmp_path)
+    judge_script = _judge_module()
+    argv = [str(runs), "--adapter-requests", str(adapter_req)]
     with pytest.raises(SystemExit, match="needs --scope-requests"):
-        _judge_module().main([str(runs), "--adapter-requests", str(adapter_req)])
+        judge_script.main(argv)
