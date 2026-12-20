@@ -2,8 +2,9 @@
 
 - **Started:** 2026-12-20 (UTC). Operator: lobes (Claude), at the operator's request.
 - **Status:** **both arms REFUSED** by the gate under A2' (v7a: 2 strict and 1 near-tie newly wrong;
-  v7b: 3 strict and 2 near-tie). Nothing here is applied to a live lane. The advisors' cross-review
-  is next; the operator decides what follows.
+  v7b: 3 strict and 2 near-tie). Nothing here is applied to a live lane. After both cross-reviews
+  (6.6) the operator chose to **stop fine-tuning and keep the base**; prompt and context work is
+  next.
 - **Before it:** irc-v1 to irc-v6 were all refused on A2 (9, 12, 9, 5, 3 and 3 newly wrong caller
   answers); see `2026-12-19-lora-irc-lens-v6-ledger.md`. Every v4-v6 failure is a real window the
   base itself answers at 0.42-0.55.
@@ -51,6 +52,7 @@ UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened
 | ~08:17 | Operator approved the sweep re-run. Fixed generator (every request's `model` checked per file), plus the worker's extension: 70 count-only windows around the failed-sends shape (40 requests; sources 1, 2, 3, 5, 8; entry posts = sends 1, 3, 5, 8, 10; failed none, half, all). 158 windows per model, same Orin spike lane and guard, all five adapters registered. |
 | 08:15:29-08:24:07 | Sweep re-run: lane up 08:20:01, 948 rows, 0 errors; every adapter column now differs from the base. Lane removed; live decider restarts 0, guard 0, minimum available 6667 MiB; inputs deleted from the Orin (section 6.5). |
 | ~10:40-10:51 | spark's Wi-Fi dropped again (tailnet offline); GLM lost `cortex` mid-run and exited at 10:51:49 with `role_infeasible`. It finished R1, R2, R4 (facts only, no fix list) and R5; R3 (its review of the worker's proposal) and its summary were never written. Logged in section 6.6. Spark not yet reset. |
+| 13:05 | **Operator decision: option A. Fine-tuning stops; `decider:general` keeps serving the base (Decision-8B NVFP4, no adapter).** Next: improve answers through the prompt and the context the caller sends, judged against the same caller sets. No adapter is deployed; v1-v7 stay on record. |
 
 ## 1. The two arms
 
@@ -290,4 +292,4 @@ Where they differ:
 - **Checkpoint choice.** GLM raises `LOWEST_VAL` as a confound (v7b's step 30 was the earliest
   selection yet); it is not measured.
 
-Not decided here: the operator decides the next step.
+**Decided (13:05): option A.** Stop fine-tuning and keep the base; work on prompts and context next.
