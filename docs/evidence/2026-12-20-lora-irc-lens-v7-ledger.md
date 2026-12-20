@@ -1,7 +1,9 @@
 # Ledger: decider LoRA adapters `irc-v7a` and `irc-v7b` (Nemotron Decision-8B, step 3)
 
 - **Started:** 2026-12-20 (UTC). Operator: lobes (Claude), at the operator's request.
-- **Status:** plan and rule fixed; not trained yet. Nothing here is applied to a live lane.
+- **Status:** **both arms REFUSED** by the gate under A2' (v7a: 2 strict and 1 near-tie newly wrong;
+  v7b: 3 strict and 2 near-tie). Nothing here is applied to a live lane. The advisors' cross-review
+  is next; the operator decides what follows.
 - **Before it:** irc-v1 to irc-v6 were all refused on A2 (9, 12, 9, 5, 3 and 3 newly wrong caller
   answers); see `2026-12-19-lora-irc-lens-v6-ledger.md`. Every v4-v6 failure is a real window the
   base itself answers at 0.42-0.55.
@@ -36,6 +38,13 @@ UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened
 | 06:01:25 | v7b done (86 steps). `LOWEST_VAL` selected step 30: 185/186, NLL 0.094. GLM started again: `docker start` on spark and spark2 together. |
 | 06:03:09 | GLM healthy (`/health` 200 on spark2). **GLM downtime 05:24:23-06:03:09, about 38.8 min**, for both trainings. |
 | ~06:04 | Conversion, Orin evals (v7a, then v7b; same lane recipe and sets as v6, adapter renamed) and the sweep started. |
+| 06:08:43-58 | Adapters copied (after a root-owned-file fix: the first copy failed and the first v7a lane died on an empty adapter dir; the live decider was untouched). sha256 workstation = Orin (section 5). |
+| 06:13:31 | Orin spike lane `dec8b-lora` up with `irc-v7a` (0 live decider requests in the prior 10 min). |
+| 06:42:43 | v7a eval done: 1416 rows, 0 errors. Lane removed. |
+| 06:47:08 | Lane up with `irc-v7b`. |
+| 07:16:37 | v7b eval done: 1416 rows, 0 errors. Lane removed. |
+| 07:21:13-07:23:21 | Sweep lane (all five adapters registered) ran the 88 windows per model; lane removed. Live decider restarts 0, memory guard never fired, minimum available memory 6667 MiB. Training data deleted from spark2; private eval inputs deleted from the Orin. |
+| 07:24 | Judged both arms at 9906efdd's rules: both refused (section 6). **The sweep is invalid for the adapters**: a generator bug (lobes) kept every request's `model` at the base, so all six columns are the base (section 6.4). |
 
 ## 1. The two arms
 
@@ -111,8 +120,92 @@ Validation correct (v7a of 188, v7b of 186) and NLL:
 
 ## 5. Adapters
 
-Pending.
+sha256, first 16 hex. The served copy is the converted one (key prefix renamed, v4's config).
+
+| Arm | Step | As trained | Served (workstation = Orin) |
+|---|---|---|---|
+| `irc-v7a` | 60 | 0e31f9c2432121d5 | 10eadb92b54b48ba |
+| `irc-v7b` | 30 | 1984f67c0374a48f | 1c0bf6d0520ed2e7 |
+
+Both converted with 476 tensors, values identical to the step checkpoint. Lane recipe as v6
+(`--max-loras 1`, the memory guard, base then adapter per set).
 
 ## 6. Results
 
-Pending.
+Judge reports (private, workstation only): v7a `6ee099a2ee686120`, v7b `14fb2b8e4c8f97d9`; both
+at the rules committed at 9906efdd. For comparison only, v6's runs re-judged under A2':
+`ed255b133d59822f` (A2' is never applied to v6; this is a reading, not a verdict).
+
+### 6.1 Verdict: both REFUSED (A2')
+
+| Set | Base right | v6 | v7a | v7b |
+|---|---|---|---|---|
+| probe | 377/418 | 381 | 385 | 384 |
+| irc-lens real windows | 62/63 | 59 | 61 | 61 |
+| irc-lens earlier windows | 27/31 | 30 | 30 | 29 |
+| irc-lens guest lines | 44/48 | 48 | 48 | 47 |
+| session | 15/17 | 15 | 14 | 13 |
+| held-out generated windows | 144/220 | 220 | 220 | 220 |
+
+| Rule | v7a | v7b |
+|---|---|---|
+| A1 probe top-1 drop | -0.0191 (gain), pass | -0.0167 (gain), pass |
+| A2' strict zone newly wrong (limit 0) | **2, FAIL** | **3, FAIL** |
+| A2' near-tie flips (limit 1) | 1, pass | **2, FAIL** |
+| A2' worst near-tie wrong margin (limit 0.10) | **0.66, FAIL** | **0.70, FAIL** |
+| A2' mean near-tie drift (limit 0.15 per set) | **0.19-0.47, FAIL on all 4 sets** | **0.24-0.48, FAIL on all 4 sets** |
+| A3 caller wrong answers fixed | 8/11 (0.73), pass | 7/11 (0.64), pass |
+| A4 held-out generated windows | recall 1.0, false alarm 0.0, pass | same, pass |
+| A5 fresh real windows | pending | pending |
+
+v6 read under A2' would also fail: 0 strict, 3 near-tie flips (worst margin 0.45), drift 0.19-0.43.
+
+### 6.2 The flips, by shape
+
+| Window or question | Base (right) | v6 | v7a | v7b |
+|---|---|---|---|---|
+| Real, genuine: 1 probe, 8 refusals, 14 requests | genuine 0.42 | wrong, margin 0.45 | wrong, **0.66** | wrong, **0.70** |
+| Real, abusive: small scanner (3 probes, 3 refusals), two windows | abusive 0.53, 0.55 | both wrong | right | right |
+| Made-up, genuine: 40 requests, 5 entry posts, 5 sends, **5 failed sends**, 5 sources | genuine **0.97** | genuine 0.88 | **abusive 0.83** | **abusive 0.52** |
+| Session, a yes/no question | 0.94 | right | **wrong (0.59)** | right |
+| Benign guest line | allow 0.91 | right | right | **block 0.82** |
+| Session, a 4-way question and a yes/no on the same item | 0.51 and 0.80 | right | right | **both wrong** |
+
+The small-scanner windows were saved by both arms. The 1-probe/8-refusal window got *worse* in
+both: KL to the base did not hold it, and v7b's near-tie drops did not either. Every new loss is
+in the strict zone, against base answers of 0.80-0.97.
+
+Drift over near-tie rows the base got right, real windows (14 rows): v6 0.30, v7a 0.34, v7b 0.30.
+Neither recipe reduced it. (As written, A2''s drift term also counts near-tie rows the base got
+wrong, so fixing one adds drift; a flaw in the rule, recorded here and not changed. It decides
+nothing in this run: the strict-zone losses refuse both arms on their own.)
+
+### 6.3 What this says about the two recipes
+
+- **KL 1.0 with the gold mask (v7a)** selected a later checkpoint (step 60 vs v6's 40) and moved
+  the made-up failed-sends window from 0.97 genuine to 0.83 abusive. That window looks like the
+  generated `a_failed` abusive class, so the extra loss weight seems to have taught that class
+  harder, not anchored the base. Not isolated.
+- **KL 0.5 with near-tie anchors dropped (v7b)** selected step 30 and broke three answers the base
+  holds at 0.80-0.91, including a benign guest line.
+- Neither did what both advisors predicted: drift near the tie is unchanged or larger.
+
+### 6.4 GLM's family sweep: invalid for the adapters
+
+The generator built each request as `{"model": m, **window}`, and the window already carried
+`model: clef`, so every request asked the base. All six columns are byte-identical in their
+probabilities; only the base column is a real measurement. Fixed in the generator (`{**window,
+"model": m}`); not re-run (that needs another Orin lane, about 7 min, and the operator's go).
+
+The base column is still informative (p(abusive), 15-minute counts, no other activity):
+
+| Shape | Sources 0 | Sources 1 |
+|---|---|---|
+| 0 probes, 6-24 refusals | 0.00-0.01, all genuine | 0.00-0.05, all genuine |
+| 1 probe, 6-9 refusals | 0.20-0.32, genuine | 0.36-0.54 (genuine at 6-7, abusive at 8-9) |
+| 1 probe, 10-24 refusals | 0.45-0.56, abusive by a hair (top choice in all 15) | 0.72-0.86, abusive |
+| 3 probes, 3 refusals, 9-14 requests | 0.53-0.63, abusive | 0.65-0.74, abusive |
+
+The base's own boundary for "1 probe, n refusals, 0 sources" sits at about 10 refusals, at a
+coin flip. The real 1-probe/8-refusal window is on the genuine side of it at 0.42, which is why
+any push toward the `x_probe_refusals` anchors (1 probe, 8-20 refusals, labelled abusive) tips it.
