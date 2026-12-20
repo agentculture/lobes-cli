@@ -6,7 +6,7 @@ Run with irc-lens's venv and an irc-lens checkout on PYTHONPATH (src:scripts), i
         --prompt ~/.config/irc-lens/clef-prompt.yaml
     # run the base decider on OUT_DIR/cand-train.jsonl and cand-val.jsonl (run_probe.py)
     python make_data.py label OUT_DIR --base-train run-train.jsonl --base-val run-val.jsonl \
-        [--margin 0.5] [--drop-base-wrong redteam,redteam-jitter]
+        [--margin 0.5] [--drop-base-wrong redteam,redteam-jitter] [--drop-near-tie-anchors 0.1]
 
 `candidates` writes the rows to ask the base (run_probe.py format, the row group in `source`), plus
   synth-heldout.jsonl  the v2 window families at seed 3, gold labels, for gate A4 (same as v2)
@@ -51,6 +51,12 @@ and that lesson moved a real genuine window of the same shape (1 probe, 8 refusa
 the named families, every target row whose base top answer is not the gold label
 (`label --drop-base-wrong FAMILIES`); the rows the base already gets right keep the base's
 probabilities, with the margin. Candidates are unchanged from v5.
+
+v7 (2026-12-20), after irc-v6 was refused on A2 and two advisors (GLM, worker) reviewed v1-v6:
+two arms on v5's candidates, both judged by the A2' rule committed before either was trained.
+v7a keeps v6's data exactly and changes only the loss (KL to the soft labels, weight 1.0, gold
+mask). v7b labels without the margin and drops every anchor whose base top answer beats its
+runner-up by less than 0.1 (`label --drop-near-tie-anchors 0.1`), with KL weight 0.5.
 
 Window families (counts only, the live request irc-lens builds). Every real window carries 6
 healthcheck requests (the 5-minute `culture-healthcheck`), so request counts start at probes + 6.
@@ -588,8 +594,18 @@ def sharpen(probs: dict, top: str, margin: float) -> dict:
     return {k: round((1 - margin) * v + (margin if k == top else 0.0), 6) for k, v in probs.items()}
 
 
+def base_margin(probs: dict) -> float:
+    """The base's top probability minus its runner-up."""
+    top, second = (sorted(probs.values(), reverse=True) + [0.0])[:2]
+    return top - second
+
+
 def labelled(
-    cand_path: str, run_path: str, margin: float = 0.0, drop: frozenset = frozenset()
+    cand_path: str,
+    run_path: str,
+    margin: float = 0.0,
+    drop: frozenset = frozenset(),
+    near_tie: float = 0.0,
 ) -> tuple[list[dict], Counter]:
     runs = {}
     for x in open(run_path):
@@ -605,6 +621,9 @@ def labelled(
             max(runs[c["id"]][q], key=runs[c["id"]][q].get) != g for q, g in c["gold"].items()
         ):
             tally[(group, c["meta"]["family"], "dropped")] += 1
+            continue
+        if group == "anchor" and any(base_margin(runs[c["id"]][q]) < near_tie for q in c["gold"]):
+            tally[(group, c["meta"]["family"], "near-tie dropped")] += 1
             continue
         answers, soft = dict(c["gold"]), {}
         for qkey, gold in c["gold"].items():
@@ -632,7 +651,9 @@ def labelled(
 def label(a) -> None:
     for name, run in (("train", a.base_train), ("val", a.base_val)):
         drop = frozenset(f for f in a.drop_base_wrong.split(",") if f)
-        rows, tally = labelled(f"{a.out}/cand-{name}.jsonl", run, a.margin, drop)
+        rows, tally = labelled(
+            f"{a.out}/cand-{name}.jsonl", run, a.margin, drop, a.drop_near_tie_anchors
+        )
         write_jsonl(f"{a.out}/{name}.jsonl", rows)
         print(name, len(rows))
         for key in sorted(tally):
@@ -655,6 +676,12 @@ def main() -> None:
     lab.add_argument("--margin", type=float, default=0.0, help="v5: pull toward the base's top")
     lab.add_argument(
         "--drop-base-wrong", default="", help="v6: families whose base-wrong targets are dropped"
+    )
+    lab.add_argument(
+        "--drop-near-tie-anchors",
+        type=float,
+        default=0.0,
+        help="v7b: drop anchors whose base top beats its runner-up by less than this",
     )
     a = ap.parse_args()
     candidates(a) if a.stage == "candidates" else label(a)

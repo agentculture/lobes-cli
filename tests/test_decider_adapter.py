@@ -12,6 +12,7 @@ from lobes.decider_adapter import (
     compare,
     judge,
     load_runs,
+    near_ties,
 )
 from lobes.decider_calibration import Question
 
@@ -44,9 +45,14 @@ def good_sets(adapter: bool, fresh: int = 12) -> dict[str, list[Question]]:
 
 def test_the_rules_are_pinned():
     # Changing a rule needs its own commit, made before the run it judges.
+    # A2' (the near-tie band) added 2026-12-20, before irc-v7 was trained.
     assert ADAPTER_RULES == {
         "probe_max_top1_drop": 0.005,
         "caller_max_newly_wrong": 0,
+        "caller_strict_min_base_top": 0.70,
+        "caller_max_near_tie_newly_wrong": 1,
+        "near_tie_max_wrong_margin": 0.10,
+        "near_tie_max_mean_drift": 0.15,
         "caller_min_fixed_share": 0.5,
         "synth_min_abusive_recall": 0.9,
         "synth_max_false_alarm": 0.1,
@@ -157,3 +163,61 @@ def test_load_runs_reads_run_probe_rows(tmp_path):
     path.write_text(json.dumps(row) + "\n")
     (qq,) = load_runs([f"probe={path}"])["probe"]
     assert qq.qid == "r1#v" and qq.gold == "abusive"
+
+
+def p(qid: str, gold: str, abusive: float) -> Question:
+    return Question(qid, "x", {"genuine": round(1 - abusive, 4), "abusive": abusive}, gold)
+
+
+def with_line(sets, base_abusive: float, adapter_abusive: float | None = None):
+    """Add one genuine irc-lines row the base answers at ``base_abusive`` (adapter: given)."""
+    out = {k: list(v) for k, v in sets.items()}
+    value = base_abusive if adapter_abusive is None else adapter_abusive
+    out["irc-lines"].append(p("tie", "genuine", value))
+    return out
+
+
+def test_a_near_tie_flip_by_a_hair_passes_a2():
+    # base genuine 0.55 (near tie); adapter abusive 0.53: wrong by 0.06, drift 0.08.
+    r = judge(with_line(good_sets(False), 0.45), with_line(good_sets(True), 0.45, 0.53))
+    a2 = r["checks"]["A2 caller answers newly wrong"]
+    assert a2["passes"] and r["accepted"]
+    assert a2["near_tie_newly_wrong"] == [{"qid": "tie", "base_top": 0.55, "wrong_margin": 0.06}]
+
+
+def test_a_near_tie_flip_by_a_wide_margin_refuses():
+    # v5's 1-probe/8-refusal window: base genuine 0.58, adapter abusive 0.71.
+    r = judge(with_line(good_sets(False), 0.42), with_line(good_sets(True), 0.42, 0.71))
+    assert not r["accepted"] and "A2" in r["verdict"]
+
+
+def test_two_near_tie_flips_refuse():
+    base = with_line(good_sets(False), 0.45)
+    adapter = with_line(good_sets(True), 0.45, 0.52)
+    base["session"].append(p("tie2", "genuine", 0.45))
+    adapter["session"].append(p("tie2", "genuine", 0.52))
+    assert "A2" in judge(base, adapter)["verdict"]
+
+
+def test_a_confident_flip_still_refuses():
+    # base genuine 0.75 (outside the band): any flip refuses, however small.
+    r = judge(with_line(good_sets(False), 0.25), with_line(good_sets(True), 0.25, 0.51))
+    assert r["checks"]["A2 caller answers newly wrong"]["value"] == 1
+    assert "A2" in r["verdict"]
+
+
+def test_near_tie_drift_without_flips_refuses():
+    # Right on both runs, but the band moves 0.20 on average.
+    r = judge(with_line(good_sets(False), 0.31), with_line(good_sets(True), 0.31, 0.11))
+    a2 = r["checks"]["A2 caller answers newly wrong"]
+    assert a2["near_tie_mean_drift"]["irc-lines"] == 0.2 and not a2["passes"]
+
+
+def test_near_ties_counts_the_band():
+    t = near_ties(
+        [p("a", "genuine", 0.4), p("b", "genuine", 0.1)],
+        [p("a", "genuine", 0.6), p("b", "genuine", 0.9)],
+        0.70,
+    )
+    assert t["strict_newly_wrong"] == ["b"] and t["near_tie_rows"] == 1
+    assert t["near_tie_newly_wrong"][0]["wrong_margin"] == 0.2 and t["mean_drift"] == 0.2

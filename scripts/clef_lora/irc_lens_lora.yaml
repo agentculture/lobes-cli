@@ -30,7 +30,7 @@ recipe: nemo_automodel.recipes.decision.train_nemotron_decision.TrainNemotronDec
 
 mode: train            # eval | train
 seed: 101
-output_dir: /work/runs/irc-lens-v6
+output_dir: /work/runs/irc-lens-v7a
 init_from: null        # a published stage of the same base and method, e.g. runs/.../LOWEST_VAL
 
 dist_env:
@@ -103,8 +103,8 @@ loss:
   label_smoothing: 0.1         # v2: keeps answers off 1.0 (v1 ran 0.0 and saturated)
   brier_weight: 0.0
   ordinal_weight: 0.0
-  soft_label_kl_weight: 0.0    # v3 and v4 use this: 0: soft labels replace the gold target; > 0: CE(gold) + weight * KL(soft || p)
-  soft_label_gold_mask: false  # true: ignore soft labels whose top option is not the gold answer
+  soft_label_kl_weight: 1.0    # v3 and v4 use this: 0: soft labels replace the gold target; > 0: CE(gold) + weight * KL(soft || p)
+  soft_label_gold_mask: true   # true: ignore soft labels whose top option is not the gold answer
 
 ci:
   nemo_ci_schedule: skipped  # needs a Nemotron 3.5 Decision checkpoint; covered by the functional test

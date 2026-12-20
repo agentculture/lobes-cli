@@ -29,6 +29,22 @@ Sets (``run_probe.py`` outputs, keyed by name):
   windows: 5 or more attacker requests forwarded inside a window make it abusive, none make it
   genuine, and 1-4 leave it out.
 
+A2' (amendment, operator decision 2026-12-20, committed before ``irc-v7`` was trained and never
+applied to ``irc-v1`` .. ``irc-v6``): "no caller answer the base got right may turn wrong" is kept
+only where the base is confident, i.e. its top option has probability at least
+``caller_strict_min_base_top`` (0.70). Below that the base answers at a near coin flip and its own
+re-runs disagree, so those rows are a near-tie band with three limits instead of zero:
+
+- at most ``caller_max_near_tie_newly_wrong`` near-tie answers the base got right may turn wrong,
+  across all caller sets;
+- each of those may be wrong by at most ``near_tie_max_wrong_margin``: the adapter's top option
+  may beat the gold option by no more than that (0.71 against 0.29 fails);
+- per caller set, the adapter may move the near-tie rows' probabilities by at most
+  ``near_tie_max_mean_drift`` on average (total-variation distance from the base's vector, right
+  and wrong rows alike).
+
+Every near-tie flip is listed in the report. A5 keeps its zero rule unchanged.
+
 Stdlib only.
 """
 
@@ -42,8 +58,14 @@ from lobes.decider_calibration import Question, load_run, top_option
 ADAPTER_RULES = {
     # A1 the probe set's top-1 accuracy may fall by at most this much (absolute).
     "probe_max_top1_drop": 0.005,
-    # A2 no caller-set answer the base got right may turn wrong.
+    # A2' no caller-set answer the base got right with base top >= 0.70 may turn wrong ...
     "caller_max_newly_wrong": 0,
+    "caller_strict_min_base_top": 0.70,
+    # ... and below that (the near-tie band): at most 1 turns wrong, by at most 0.10, and each
+    # caller set's near-tie rows move by at most 0.15 on average (2026-12-20, before irc-v7).
+    "caller_max_near_tie_newly_wrong": 1,
+    "near_tie_max_wrong_margin": 0.10,
+    "near_tie_max_mean_drift": 0.15,
     # A3 across the caller sets, at least this share of the base's wrong answers must turn right.
     "caller_min_fixed_share": 0.5,
     # A4 on the held-out generated windows: abusive recall and genuine false-alarm rate.
@@ -82,6 +104,43 @@ def compare(base: list[Question], adapter: list[Question]) -> dict:
         "adapter_right": len(adapter_right),
         "fixed": sorted(set(adapter_right) - set(base_right)),
         "newly_wrong": sorted(set(base_right) - set(adapter_right)),
+    }
+
+
+def _tv(p: Mapping[str, float], r: Mapping[str, float]) -> float:
+    return 0.5 * sum(abs(p.get(k, 0.0) - r.get(k, 0.0)) for k in set(p) | set(r))
+
+
+def near_ties(base: list[Question], adapter: list[Question], min_base_top: float) -> dict:
+    """Split one set's newly wrong answers by the base's confidence (A2').
+
+    ``strict_newly_wrong``: base right with top >= ``min_base_top``, adapter wrong.
+    ``near_tie_newly_wrong``: base right with top below it, adapter wrong, each with the base's top
+    probability and the adapter's wrong margin (its top minus the gold option).
+    ``mean_drift``: mean total-variation distance between the two runs over the near-tie rows.
+    """
+    b = {x.qid: x for x in base}
+    a = {x.qid: x for x in adapter}
+    strict, tie, drift = [], [], []
+    for k in sorted(set(b) & set(a)):
+        bq, aq = b[k], a[k]
+        btop = top_option(bq.probs)
+        conf = bq.probs[btop]
+        near = conf < min_base_top
+        if near:
+            drift.append(_tv(bq.probs, aq.probs))
+        atop = top_option(aq.probs)
+        if btop == bq.gold and atop != aq.gold:
+            if near:
+                margin = aq.probs[atop] - aq.probs.get(aq.gold, 0.0)
+                tie.append({"qid": k, "base_top": round(conf, 4), "wrong_margin": round(margin, 4)})
+            else:
+                strict.append(k)
+    return {
+        "strict_newly_wrong": strict,
+        "near_tie_rows": len(drift),
+        "near_tie_newly_wrong": tie,
+        "mean_drift": round(sum(drift) / len(drift), 4) if drift else 0.0,
     }
 
 
@@ -153,11 +212,22 @@ def judge(
     )
     a1 = drop <= rules["probe_max_top1_drop"]
 
-    newly_wrong = sum(len(sets[s]["newly_wrong"]) for s in CALLER_SETS)
+    ties = {
+        s: near_ties(base[s], adapter[s], rules["caller_strict_min_base_top"]) for s in CALLER_SETS
+    }
+    strict = sum(len(t["strict_newly_wrong"]) for t in ties.values())
+    tie_flips = [f for t in ties.values() for f in t["near_tie_newly_wrong"]]
+    worst_margin = max((f["wrong_margin"] for f in tie_flips), default=0.0)
+    worst_drift = max(t["mean_drift"] for t in ties.values())
     base_wrong = sum(sets[s]["questions"] - sets[s]["base_right"] for s in CALLER_SETS)
     fixed = sum(len(sets[s]["fixed"]) for s in CALLER_SETS)
     fixed_share = fixed / base_wrong if base_wrong else 0.0
-    a2 = newly_wrong <= rules["caller_max_newly_wrong"]
+    a2 = (
+        strict <= rules["caller_max_newly_wrong"]
+        and len(tie_flips) <= rules["caller_max_near_tie_newly_wrong"]
+        and worst_margin <= rules["near_tie_max_wrong_margin"]
+        and worst_drift <= rules["near_tie_max_mean_drift"]
+    )
     a3 = fixed_share >= rules["caller_min_fixed_share"]
 
     synth = _synth(adapter["synth-heldout"])
@@ -168,7 +238,14 @@ def judge(
 
     checks = {
         "A1 probe top-1 drop": {"value": round(drop, 4), "passes": a1},
-        "A2 caller answers newly wrong": {"value": newly_wrong, "passes": a2},
+        "A2 caller answers newly wrong": {
+            "value": strict,
+            "near_tie_newly_wrong": tie_flips,
+            "worst_wrong_margin": worst_margin,
+            "near_tie_mean_drift": {s: t["mean_drift"] for s, t in ties.items()},
+            "near_tie_rows": {s: t["near_tie_rows"] for s, t in ties.items()},
+            "passes": a2,
+        },
         "A3 caller wrong answers fixed": {
             "value": f"{fixed}/{base_wrong}",
             "share": round(fixed_share, 4),
