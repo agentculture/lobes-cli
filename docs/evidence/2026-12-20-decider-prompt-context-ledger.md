@@ -27,6 +27,7 @@
 | 18:14:16 | Run started on the live `decider:general` (workstation to the Orin's gateway); decider restarts 0, up since 2026-12-18 12:30. |
 | 18:17 | GLM's review run stopped at the operator's request (`opencode` process ended with SIGTERM after 1 h 08 min); its partial sub-reports are kept in the scratchpad, unused. |
 | 18:45:11 | Run done: 2,072 rows, 0 errors; decider restarts 0 before and after. Judged with `scripts/clef_lora/judge.py`: V1, V2, V3 all refused (section 5). Private run files stay on the workstation. |
+| 19:05 | Post-hoc re-read (5.1), not a verdict: irc-lens asks the decider only after a fixed rule fires and uses the answer as advisory text on the alert; results split by whether a window would fire a rule. |
 
 ## 1. What the decider is sent today
 
@@ -187,3 +188,33 @@ What it shows:
 - **V2 is nearly neutral.** One confident loss (a real genuine window, base 0.83 genuine, to
   unclear 0.51) and five near-tie genuine-to-unclear moves; one mail-abuse window fixed; synthetic
   recall 0.43, so ratios alone add little.
+
+### 5.1 Re-read after the verdict: which windows irc-lens actually sends (19:05)
+
+**This is a re-read, not a verdict; section 5 stands.** It was not pre-registered.
+
+irc-lens calls the decider only after one of its fixed rules fires (`rules.py`: refused_responses
+>= 50, entry_posts >= 10, reserved_addresses >= 1, failed_sends >= 1, budget_hits >= 1), and the
+answer is appended to that alert as "Clef advisory verdict: ..." text. It never raises, suppresses
+or delays an alert. The caller sets, though, include every window, and most never fire a rule.
+
+| Set | Windows that fire a rule | V1 | V2 | V3 |
+|---|---|---|---|---|
+| Real (63) | 4 (all labelled) | 0 fixed, 0 newly wrong | 0, 0 | 0, 0 |
+| Made-up (45) | 9 labelled | **3 fixed, 0 newly wrong** | 1, 0 | **4, 0** |
+| Every newly wrong answer, all sets | | all on windows that fire no rule (53) | all (7) | all (59) |
+
+Synthetic held-out, split the same way:
+
+| Arm | Fire a rule: abusive recall | Fire a rule: genuine right | Quiet: genuine right | Quiet: false alarms |
+|---|---|---|---|---|
+| base | 23/97 | 9/10 | 90/90 | 0 |
+| V1 | **82/97** | 10/10 | 69/90 | 1 |
+| V2 | 29/97 | 10/10 | 90/90 | 0 |
+| V3 | **83/97** | 10/10 | 63/90 | 24 |
+
+So on the windows irc-lens sends, V1 and V3 lose nothing and raise synthetic abusive recall from
+23/97 to 82-83/97; every loss in section 5 is on a window production never asks about. The real
+sample that fires a rule is small (13 labelled windows), and the synthetic set comes from the same
+families the wording describes. Scoring only rule-firing windows is a rule change: it would have to
+be committed before a new run, never applied to V1-V3 as a pass.
