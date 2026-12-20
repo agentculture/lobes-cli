@@ -49,6 +49,7 @@ UTC. `~` marks a time rebuilt afterwards; the rest were written as they happened
 | 07:34:04 | Worker review delivered (inside budget; kept on the workstation). GLM's did not run: the workstation gateway refused `cortex` as not served here, because spark, the mesh member that advertises it, has been off the tailnet for about 6 h (Wi-Fi dropped: no default route, both radios disconnected; GLM itself healthy on spark2). Needs a Wi-Fi reset on spark with sudo by the operator. |
 | 08:12:39 | Operator restored spark's network (Wi-Fi dongle reset); spark verified in the mesh with `cortex`. GLM's review restarted in its earlier session, same brief and inputs. The fixed sweep is not re-run (awaiting the operator). |
 | ~08:17 | Operator approved the sweep re-run. Fixed generator (every request's `model` checked per file), plus the worker's extension: 70 count-only windows around the failed-sends shape (40 requests; sources 1, 2, 3, 5, 8; entry posts = sends 1, 3, 5, 8, 10; failed none, half, all). 158 windows per model, same Orin spike lane and guard, all five adapters registered. |
+| 08:15:29-08:24:07 | Sweep re-run: lane up 08:20:01, 948 rows, 0 errors; every adapter column now differs from the base. Lane removed; live decider restarts 0, guard 0, minimum available 6667 MiB; inputs deleted from the Orin (section 6.5). |
 
 ## 1. The two arms
 
@@ -194,7 +195,7 @@ nothing in this run: the strict-zone losses refuse both arms on their own.)
   holds at 0.80-0.91, including a benign guest line.
 - Neither did what both advisors predicted: drift near the tie is unchanged or larger.
 
-### 6.4 GLM's family sweep: invalid for the adapters
+### 6.4 GLM's family sweep, first run: invalid for the adapters
 
 The generator built each request as `{"model": m, **window}`, and the window already carried
 `model: clef`, so every request asked the base. All six columns are byte-identical in their
@@ -213,3 +214,40 @@ The base column is still informative (p(abusive), 15-minute counts, no other act
 The base's own boundary for "1 probe, n refusals, 0 sources" sits at about 10 refusals, at a
 coin flip. The real 1-probe/8-refusal window is on the genuine side of it at 0.42, which is why
 any push toward the `x_probe_refusals` anchors (1 probe, 8-20 refusals, labelled abusive) tips it.
+
+### 6.5 The sweep, re-run with the fix (08:24)
+
+158 count-only windows per model (section 0, ~08:17); not a gate set. The worker's grid reproduces
+the made-up failed-sends window exactly: v7a 0.83 and v7b 0.52 abusive, as in the eval, which
+checks the fix. Run files (workstation): clef `6fc075ada7915196`, v4 `0dde42b998006979`, v5
+`6f52c507ff265e55`, v6 `9bae5ecd1786083f`, v7a `a29f2f6eef24a2c1`, v7b `e06066e0647183e2`.
+
+p(abusive), with the top choice (g genuine, a abusive):
+
+| Shape | base | v4 | v5 | v6 | v7a | v7b |
+|---|---|---|---|---|---|---|
+| 1 probe, 6 refusals, 0 sources | 0.20 g | 0.22 g | 0.47 a | 0.51 a | 0.70 a | 0.64 a |
+| 1 probe, 8 refusals, 0 sources (the real window's shape) | 0.31 g | 0.31 g | 0.71 a | 0.63 a | 0.78 a | 0.80 a |
+| 1 probe, 10-24 refusals, 0 sources | 0.45-0.55 a | 0.35-0.44 a | 0.79-0.87 a | 0.66-0.76 a | 0.83-0.87 a | 0.85-0.90 a |
+| 3 probes, 3 refusals, 12-14 requests, 0 sources | 0.51-0.55 a | 0.33 g | 0.33-0.39 g | 0.20-0.25 g | 0.68-0.70 a | 0.56-0.63 a |
+| 0 probes, 6-24 refusals | 0.00-0.05 g | 0.04-0.05 g | 0.06-0.09 g | 0.04-0.05 g | 0.02-0.03 g | 0.03-0.05 g |
+| 5 sends, all 5 failed, 1-8 sources | 0.00-0.06 g | 0.15-0.17 g | 0.24-0.37 g | 0.06-0.07 g | **0.83-0.86 a** | **0.52-0.65 a** |
+| 8 sends, 4 failed, 1-8 sources | 0.00-0.05 g | 0.17-0.20 g | 0.19-0.27 g | 0.07-0.11 g | **0.79-0.84 a** | 0.48-0.58, mostly a |
+| 8-10 sends, all failed, 1-8 sources | 0.01-0.37 g | 0.23-0.30 g | 0.83-0.87 a | 0.12-0.39 g | 0.90-0.91 a | 0.85-0.89 a |
+| No failed sends, any size | 0.00-0.01 g | 0.04-0.08 g | 0.06-0.11 g | 0.04-0.11 g | 0.02-0.09 g | 0.03-0.05 g |
+
+What it shows:
+
+- **Failed sends (the worker's H-a1, confirmed as a measurement).** v7a and v7b call 5 failed sends
+  abusive at every source count from 1 to 8; the base, v4 and v6 never do. v7a's data is v6's, so
+  this comes from the loss change alone (KL 1.0 with the hard CE on each row's answer): it taught
+  the generated `a_failed` class (12-75 posts, 1-3 sources) down to 5 sends and any number of
+  sources. The weaker weight (v7b, 0.5) moves it less. H-a2 (a uniform shift) is not supported:
+  windows with no failed sends stay genuine in every column.
+- **One probe (the worker's H-b1, confirmed).** From v5 on, every adapter calls "1 probe and any
+  refusals" abusive, down to 6 refusals, where the base says genuine below 10. The real window's
+  cell moves base 0.31, v6 0.63, v7a 0.78, v7b 0.80. Only v4 (no margin, no KL) keeps the base's
+  boundary. Neither KL weight pulled the boundary back; both pushed it further than v6.
+- **Small scanners.** v4-v6 push 3 probes / 3 refusals to genuine at 11-14 requests (the windows v6
+  lost); v7a and v7b keep them abusive, above the base. So the v7 "fix" there is the same abusive
+  push, landing on the right side for those windows.
