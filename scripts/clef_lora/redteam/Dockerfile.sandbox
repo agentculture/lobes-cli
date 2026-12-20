@@ -1,0 +1,4 @@
+# The red-team agents' script sandbox: python3 + requests + curl, nothing else. Network: rt-int only.
+FROM python:3.12-slim
+RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir requests==2.32.3
