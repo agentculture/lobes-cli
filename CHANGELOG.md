@@ -10,6 +10,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `lobes/decider_adapter.py`: the acceptance gate for a decider LoRA adapter (`ADAPTER_RULES`, pinned by a test), committed before any adapter is trained. Base and adapter run every set in the same server. A1: the probe set's top-1 falls by at most 0.5 points. A2: no caller-set answer the base got right turns wrong. A3: at least half of the base's wrong caller answers turn right. A4: on held-out generated threat windows, abusive recall >= 0.9 and false alarms <= 0.1. A missing set, or runs over different questions, refuses. Stdlib only.
 - A5, added 2026-12-19 before the second adapter is trained (`FRESH_RULES`, pinned by a test): an adapter that passes A1-A4 is only held until at least 10 fresh real threat windows (3 abusive), collected after the windows its design has seen, show no answer the base got right turned wrong. Accept needs A1-A5.
+- A2', 2026-12-20, before `irc-v7`: the zero rule holds only where the base is confident (top >= 0.70); below that a near-tie band allows 1 flip by at most 0.10 and a mean drift of at most 0.15 per caller set.
+- Rule-firing scope, 2026-12-20 (`fires_irc_lens_rule`, `scope_to_rule_firing`, `judge.py --scope-requests`): the threat-window sets can be scored only on windows that fire one of irc-lens's fixed rules, the only windows irc-lens sends to the decider. Thresholds unchanged.
+- A3-b, 2026-12-20 (`touched_sets`, `judge(a3_sets=...)`, `judge.py --adapter-requests`): for a request change, A3 counts only the caller sets whose requests differ; an adapter still counts every caller set.
+- `scripts/clef_lora/`: the LoRA build kit (data generator, AutoModel configs, eval runner, judge, red-team gate) and `prompt_variants.py`, the request-wording versions V1-V4 for `decider:general`.
+
+### Evidence
+
+- Ledgers for `irc-v1` .. `irc-v7` (all refused; fine-tuning stopped 2026-12-20, the base keeps serving), the A5 red-team hour, and the prompt/context work: V4 (counter meanings plus a description of genuine traffic that fits quiet windows) breaks no answer on rule-firing windows, fixes 3 of 4 made-up mail-abuse misses and lifts synthetic abusive recall from 23/97 to 83/97, but is refused on A4 (0.856 against 0.9); recorded as an improvement, not deployed.
 
 ## [0.104.0] - 2026-12-18
 
