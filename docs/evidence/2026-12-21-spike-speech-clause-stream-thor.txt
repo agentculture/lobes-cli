@@ -74,3 +74,31 @@ Reading:
   comma may be audible; not judged by ear here.
 
 Cleanup: rt-stream-test removed, ~/rt-stream-test deleted on the Thor.
+
+----------------------------------------------------------------------------
+Addendum, same day: BlueTTS CPU allocation on the Thor (deployment change)
+
+The Thor's model-gear-bluetts ran with cpus 4 / BLUETTS_THREADS=4 on a 14-core
+box. Both are .env knobs of the Thor's hand-kept override (BLUETTS_CPUS,
+BLUETTS_THREADS); BlueTTS is wired into no packaged compose file, so there is
+no template default to change. .env backed up as
+.env.bak-<ts>-pre-bluetts-threads; bluetts recreated alone (--no-deps).
+
+Direct POST to http://bluetts:9000/v1/audio/synthesize from inside
+model-gear-realtime, 1 warm-up, 5 runs each, median (min-max) in ms:
+
+  chars | 4 cpus / 4 threads | 8 / 8            | 12 / 12
+  ------+--------------------+------------------+-----------------
+     9  | 497 (495-505)      | 247 (228-250)    | 220 (193-287)
+    29  | 866 (808-918)      | 412 (397-422)    | 413 (346-466)
+    33  | 986 (938-1103)     | 464 (445-532)    | 452 (386-567)
+   109  | 2405 (2302-2505)   | 1188 (1129-1261) | 987 (974-990)
+
+Kept: 8 / 8 (re-measured after settling: 245 / 390 / 472 / 1265 ms). 12 gains
+nothing on the short pieces that decide time-to-first-byte and would leave
+the CPU-only ears (stt-he), the gateway and the box's other services 2 cores.
+Through the gateway after the change: 29 chars, response_format pcm,
+buffered -> 200, first byte 0.48 s (0.79-0.93 s before). capabilities:
+tts ready, stt ready.
+Not isolated: whether BLUETTS_THREADS (OMP_NUM_THREADS) or the cpus quota
+does the work; both moved together.
