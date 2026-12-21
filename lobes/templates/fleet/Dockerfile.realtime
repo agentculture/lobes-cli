@@ -27,6 +27,12 @@ RUN if [ -n "${LOBES_DEV_INDEX_URL}" ]; then \
     fi \
     && pip install --no-cache-dir "lobes-cli[realtime]==${MODEL_GEAR_VERSION}" \
     && useradd --create-home --uid 10002 realtime
+# Build-time VAD smoke: load Silero exactly as a /v1/realtime session does. The
+# bridge loads it lazily per session and its /v1/health/ready only probes stt/tts,
+# so a torch that cannot load it (2.16 has no torch.jit.load) used to build, boot
+# healthy, advertise realtime_vad_session, and fail every session with
+# vad_unavailable (Thor, 2026-12-21). Now that image fails to build instead.
+RUN python -c "from silero_vad import load_silero_vad; load_silero_vad()"
 USER realtime
 EXPOSE 8080
 ENTRYPOINT ["python", "-m", "lobes.realtime"]

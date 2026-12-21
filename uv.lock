@@ -520,7 +520,7 @@ wheels = [
 
 [[package]]
 name = "lobes-cli"
-version = "0.105.0"
+version = "0.105.1"
 source = { editable = "." }
 
 [package.optional-dependencies]
@@ -594,7 +594,7 @@ requires-dist = [
     { name = "python-multipart", marker = "extra == 'realtime'", specifier = ">=0.0.9" },
     { name = "scipy", marker = "extra == 'realtime'", specifier = ">=1.14" },
     { name = "silero-vad", marker = "extra == 'realtime'", specifier = ">=5.1" },
-    { name = "torch", marker = "extra == 'realtime'", specifier = ">=2.5" },
+    { name = "torch", marker = "extra == 'realtime'", specifier = ">=2.5,<2.16" },
     { name = "uvicorn", extras = ["standard"], marker = "extra == 'bluetts'", specifier = ">=0.34" },
     { name = "uvicorn", extras = ["standard"], marker = "extra == 'chatterbox'", specifier = ">=0.34" },
     { name = "uvicorn", extras = ["standard"], marker = "extra == 'chatterbox-ml'", specifier = ">=0.34" },

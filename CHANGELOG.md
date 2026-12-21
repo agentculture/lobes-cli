@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.105.1] - 2026-12-21
+
+### Added
+
+- `Dockerfile.realtime` loads Silero VAD at build time (`load_silero_vad()`), so an image whose torch cannot load it fails to build instead of booting healthy.
+
+### Fixed
+
+- The `[realtime]` extra caps torch below 2.16 (`torch>=2.5,<2.16`). torch 2.16 has no `torch.jit.load`, so silero-vad 6.2.1 and 6.3 both fail to load and every `/v1/realtime` session errors `vad_unavailable`. Meanwhile the bridge's `/v1/health/ready` stays 200 and the gateway keeps advertising `realtime_vad_session`. Found on the Jetson AGX Thor on 2026-12-21, whose freshly built bridge resolved torch 2.16.0. Measured that day on CPU wheels: torch 2.14.1 and 2.15.0 load and run Silero, 2.16.0 does not.
+
 ## [0.105.0] - 2026-12-18
 
 ### Added
