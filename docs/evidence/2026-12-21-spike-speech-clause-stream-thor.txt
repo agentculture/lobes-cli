@@ -1,0 +1,76 @@
+Spike: clause streaming on POST /v1/audio/speech (stream_format "audio"), Jetson AGX Thor
+Date: 2026-12-21
+Branch: feat/speech-clause-stream (0.106.0, before merge)
+
+Why: a client (Gwen, culture-agents) measured that a buffered /v1/audio/speech
+response sends its first byte only when the whole text is synthesized
+(108 Hebrew chars: first byte 2.2-2.65 s). "stream": true / "stream_format"
+were ignored.
+
+Engine timings (model-gear-bluetts log, same day, BlueTTS CPU ONNX,
+BLUETTS_THREADS=4, BLUETTS_STEPS=5, cpus 4):
+  9 chars -> 0.63 s audio in 456 ms
+  29 chars -> 1.88 s audio in 810-866 ms
+  108 chars -> 8.15 s audio in 2188-2406 ms
+  => about 0.45 s fixed + about 17 ms per character; the engine returns
+     nothing before the whole input is synthesized.
+
+Method: a SCRATCH bridge container (rt-stream-test) from the live image
+lobes-realtime:thor, with the branch's lobes/realtime package mounted over the
+installed one, on the compose network lobes_default, TTS_URL=http://bluetts:9000.
+The live model-gear-realtime was not touched. The client (httpx, inside the
+scratch container) POSTs to http://localhost:8080/v1/audio/speech and records
+the time to the first non-empty body chunk and to the end of the body.
+Not measured: the same request through the gateway (the scratch bridge is not
+wired to it). The gateway relays /v1/audio/* bodies chunked via read1
+(lobes/gateway/server.py handle_audio_post), unchanged by this branch.
+
+Texts:
+  short29 = "שלום, מה שלומך היום? הכל טוב."  (29 chars)
+  long    = "היום בבוקר הלכתי לשוק הגדול בעיר, קניתי ירקות טריים ופירות,
+             ואחר כך חזרתי הביתה לבשל ארוחת צהריים לכל המשפחה." (109 chars)
+
+Run 1 (before the trailing-crumb merge):
+short29  len= 29 buffered run0 status=200 clauses=None first=0.87s done=0.87s audio=2.02s
+short29  len= 29 buffered run1 status=200 clauses=None first=0.88s done=0.88s audio=2.02s
+short29  len= 29 buffered run2 status=200 clauses=None first=0.81s done=0.81s audio=2.02s
+short29  len= 29 stream   run0 status=200 clauses=2 first=0.80s done=1.30s audio=1.81s
+short29  len= 29 stream   run1 status=200 clauses=2 first=0.77s done=1.29s audio=1.81s
+short29  len= 29 stream   run2 status=200 clauses=2 first=0.70s done=1.19s audio=1.81s
+long     len=109 buffered run0 status=200 clauses=None first=2.52s done=2.52s audio=8.50s
+long     len=109 buffered run1 status=200 clauses=None first=2.49s done=2.49s audio=8.50s
+long     len=109 buffered run2 status=200 clauses=None first=2.43s done=2.43s audio=8.50s
+long     len=109 stream   run0 status=200 clauses=2 first=1.27s done=2.99s audio=8.08s
+long     len=109 stream   run1 status=200 clauses=2 first=1.06s done=2.76s audio=8.08s
+long     len=109 stream   run2 status=200 clauses=2 first=1.25s done=3.13s audio=8.08s
+Finding: the 8-char closing crumb "הכל טוב." became its own synthesis
+(+0.5 s total for 0.6 s of audio). Fixed in split_speech_clauses: a trailing
+piece under 12 base chars merges into the clause before it.
+
+Run 2 (shipped code):
+short29  len= 29 buffered run0 status=200 clauses=None first=0.84s done=0.84s audio=2.02s
+short29  len= 29 buffered run1 status=200 clauses=None first=0.79s done=0.79s audio=2.02s
+short29  len= 29 buffered run2 status=200 clauses=None first=0.88s done=0.88s audio=2.02s
+short29  len= 29 stream   run0 status=200 clauses=1 first=0.88s done=0.88s audio=2.02s
+short29  len= 29 stream   run1 status=200 clauses=1 first=0.83s done=0.83s audio=2.02s
+short29  len= 29 stream   run2 status=200 clauses=1 first=1.17s done=1.17s audio=2.02s
+long     len=109 buffered run0 status=200 clauses=None first=2.43s done=2.43s audio=8.50s
+long     len=109 buffered run1 status=200 clauses=None first=2.40s done=2.40s audio=8.50s
+long     len=109 buffered run2 status=200 clauses=None first=2.40s done=2.40s audio=8.50s
+long     len=109 stream   run0 status=200 clauses=2 first=0.89s done=2.62s audio=8.08s
+long     len=109 stream   run1 status=200 clauses=2 first=1.29s done=3.27s audio=8.08s
+long     len=109 stream   run2 status=200 clauses=2 first=1.02s done=2.83s audio=8.08s
+
+Reading:
+- 109 chars: first byte 2.40-2.43 s -> 0.89-1.29 s. The first clause
+  ("...בעיר," 33 chars) carries about 2.5 s of audio, and the second clause
+  arrives at 2.62-3.27 s, i.e. before the first clause finishes playing
+  (0.89-1.29 + ~2.5 s), so playback has no gap.
+- 29 chars: one clause, same as buffered (0.83-1.17 s vs 0.79-0.88 s; one
+  outlier at 1.17 s). Short inputs gain nothing; their floor is the engine's
+  ~0.45 s fixed cost.
+- Total audio differs (8.08 vs 8.50 s) because each clause is synthesized on
+  its own: its own leading/trailing silence and intonation. A seam at the
+  comma may be audible; not judged by ear here.
+
+Cleanup: rt-stream-test removed, ~/rt-stream-test deleted on the Thor.

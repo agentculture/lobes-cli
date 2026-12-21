@@ -17,7 +17,9 @@ import io
 import wave
 from dataclasses import dataclass
 
+from ._sentences import DEFAULT_MIN_SENTENCE_CHARS, SentenceChunker
 from ._session import DEFAULT_LANGUAGE
+from ._tts_text import _base_char_length
 from .protocol import TTS_SAMPLE_RATE
 
 SUPPORTED_FORMATS = ("wav", "pcm")
@@ -47,6 +49,16 @@ class SpeechParams:
     voice: str | None
     response_format: str
     speed: int | None  # speed percentage (100 = normal); None → service default
+    # Opt-in clause streaming (``stream_format: "audio"``): the route sends each
+    # clause's PCM as soon as it is synthesized instead of the whole text at
+    # once. False — the default — is the buffered response, byte for byte.
+    stream: bool = False
+
+
+# OpenAI's ``stream_format`` values. Only ``audio`` (raw audio bytes as they are
+# produced) is served; ``sse`` (base64 audio in server-sent events) is not.
+STREAM_FORMAT_AUDIO = "audio"
+_STREAM_FORMATS = (STREAM_FORMAT_AUDIO, "sse")
 
 
 def parse_speech_request(body: object) -> SpeechParams:
@@ -85,7 +97,55 @@ def parse_speech_request(body: object) -> SpeechParams:
         # Clamp to OpenAI's 0.25–4.0 range before converting to a percentage.
         multiplier = max(_OPENAI_SPEED_MIN, min(_OPENAI_SPEED_MAX, multiplier))
         speed = int(round(multiplier * 100))
-    return SpeechParams(input=text, voice=voice, response_format=fmt, speed=speed)
+    stream = _parse_stream_format(body.get("stream_format"), fmt)
+    return SpeechParams(input=text, voice=voice, response_format=fmt, speed=speed, stream=stream)
+
+
+def _parse_stream_format(raw: object, response_format: str) -> bool:
+    """``stream_format`` → whether to stream clause by clause.
+
+    Absent or null keeps the buffered response. ``audio`` streams, and only with
+    ``response_format: "pcm"``: a WAV header declares the data length up front,
+    which a stream does not know yet. ``sse`` is OpenAI's other value and is
+    refused rather than silently answered as something else.
+    """
+    if raw is None:
+        return False
+    if not isinstance(raw, str) or raw.lower() not in _STREAM_FORMATS:
+        raise SpeechRequestError(
+            f"unsupported stream_format {raw!r}; supported: {STREAM_FORMAT_AUDIO!r}"
+        )
+    if raw.lower() != STREAM_FORMAT_AUDIO:
+        raise SpeechRequestError(
+            f"stream_format {raw.lower()!r} is not served; use {STREAM_FORMAT_AUDIO!r}"
+        )
+    if response_format != "pcm":
+        raise SpeechRequestError(
+            "stream_format 'audio' needs response_format 'pcm' "
+            "(a WAV header declares a length a stream does not know yet)"
+        )
+    return True
+
+
+def split_speech_clauses(text: str) -> list[str]:
+    """Split one ``/v1/audio/speech`` input into the pieces a stream synthesizes.
+
+    The same chunker the ``/v1/realtime`` replies use, fed the whole text at
+    once: sentences end at ``. ! ? … :`` followed by whitespace, the FIRST one
+    may also end at a comma or semicolon once it is 24 base characters long
+    (that piece decides time-to-first-audio), crumbs under 12 base characters
+    merge forward, and run-ons are cut at 220. Joined with spaces, the pieces
+    are the input with its whitespace normalized; nothing is dropped.
+    """
+    chunker = SentenceChunker()
+    pieces = [p for p in chunker.feed(text) + chunker.flush() if p.strip()]
+    # The chunker merges a trailing crumb only when flush() itself released the
+    # sentence before it; fed the whole text at once, feed() released that one,
+    # so a closing "הכל טוב." would cost a synthesis of its own (~0.45 s fixed,
+    # measured on the Thor) for under a second of audio. Merge it back.
+    if len(pieces) > 1 and _base_char_length(pieces[-1]) < DEFAULT_MIN_SENTENCE_CHARS:
+        pieces[-2:] = [f"{pieces[-2]} {pieces[-1]}"]
+    return pieces
 
 
 def pcm_to_container(

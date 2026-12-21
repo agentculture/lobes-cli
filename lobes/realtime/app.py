@@ -39,7 +39,7 @@ import httpx
 import numpy as np
 import uvicorn
 from fastapi import FastAPI, File, Form, Request, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from scipy.signal import resample as scipy_resample
 
 from ._conversation import (
@@ -65,6 +65,7 @@ from .audio_facade import (
     build_stt_forward_files,
     parse_speech_request,
     pcm_to_container,
+    split_speech_clauses,
 )
 from .protocol import (
     BYTES_PER_SAMPLE,
@@ -121,6 +122,8 @@ async def speech(request: Request) -> Response:
     except SpeechRequestError as exc:
         return _error(400, str(exc))
 
+    if params.stream:
+        return await _speech_stream(params)
     pcm = await synthesize(
         params.input,
         voice=params.voice or settings.default_voice,
@@ -131,6 +134,48 @@ async def speech(request: Request) -> Response:
         return _error(502, "TTS backend returned no audio")
     data, media_type = pcm_to_container(pcm, params.response_format)
     return Response(content=data, media_type=media_type)
+
+
+async def _speech_stream(params) -> Response:  # pragma: no cover
+    """``stream_format: "audio"``: send each clause's PCM as soon as it exists.
+
+    The TTS engines synthesize a whole input before returning any of it
+    (BlueTTS measured on the Thor, 2026-12-21: ~0.45 s fixed + ~17 ms per
+    character), so the first byte of a buffered response waits for the whole
+    text. Here the input is split into clauses (:func:`split_speech_clauses`)
+    and synthesized one at a time, each sent the moment it is ready; the
+    client plays clause N while clause N+1 is synthesized. The FIRST clause
+    is synthesized before the response starts, so a backend that returns
+    nothing is still an honest 502 rather than a 200 with an empty body. A
+    later clause that fails ends the stream early; the status line has
+    already gone out.
+    """
+    clauses = split_speech_clauses(params.input)
+    voice = params.voice or settings.default_voice
+
+    async def synth(text: str) -> bytes:
+        return await synthesize(text, voice=voice, speed=params.speed, tts_url=settings.tts_url)
+
+    first = await synth(clauses[0]) if clauses else b""
+    if not first:
+        return _error(502, "TTS backend returned no audio")
+
+    async def body():
+        yield first
+        for clause in clauses[1:]:
+            try:
+                pcm = await synth(clause)
+            except Exception:  # noqa: BLE001 — status is sent; end the stream, log it
+                log.exception("[speech] clause synthesis failed; ending the stream early")
+                return
+            if pcm:
+                yield pcm
+
+    return StreamingResponse(
+        body(),
+        media_type="audio/pcm",
+        headers={"X-Lobes-Speech-Clauses": str(len(clauses))},
+    )
 
 
 @app.post("/v1/audio/transcriptions")  # pragma: no cover

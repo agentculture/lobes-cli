@@ -478,6 +478,38 @@ empty (or null) for Chatterbox's built-in default voice; set it to a `.wav` path
 the sidecar for zero-shot voice cloning (passed through as `audio_prompt_path`). See
 [`docs/chatterbox-tts.md`](chatterbox-tts.md) for the voice-cloning contract.
 
+**Clause streaming (opt-in, 0.106.0).** The TTS engines return nothing until a
+whole input is synthesized, so a buffered response's first byte waits for the
+whole text (BlueTTS on the Thor, 2026-12-21: about 0.45 s fixed plus 17 ms per
+character, so 2.2–2.4 s for 108 characters). Add `"stream_format": "audio"`
+together with `"response_format": "pcm"` and the bridge splits the input into
+clauses and sends each clause's raw PCM (24 kHz, 16-bit mono) as soon as it is
+synthesized; the gateway relays it chunked as it arrives. The first clause ends
+at a sentence terminator, or at a comma or semicolon once it is 24 characters
+long — the same chunker the `/v1/realtime` replies use — so the first bytes
+arrive after one clause's synthesis. The response carries
+`X-Lobes-Speech-Clauses: <n>`. Measured on the Thor against a scratch bridge
+(not yet through the gateway): a 109-character Hebrew sentence's first byte
+moved from 2.40–2.43 s to 0.89–1.29 s, with the second clause ready before the
+first finished playing; a 29-character one is a single clause and gains
+nothing (`docs/evidence/2026-12-21-spike-speech-clause-stream-thor.txt`).
+
+- Without `stream_format` the response is buffered, exactly as before.
+- `stream_format: "audio"` with `wav` (or no `response_format`) is a 400: a WAV
+  header declares a length a stream does not know yet.
+- `stream_format: "sse"` is a 400 (not served), as is any other value.
+- If the first clause yields no audio the answer is a 502, as before. A later
+  clause that fails ends the stream early, since the 200 has already gone out.
+- Each clause is a separate synthesis, so a cut may be audible as a small
+  change in intonation.
+
+```bash
+curl -sN http://localhost:8000/v1/audio/speech \
+  -H "Content-Type: application/json" \
+  -d '{"input":"…","response_format":"pcm","stream_format":"audio"}' \
+  | aplay -r 24000 -f S16_LE -c 1
+```
+
 Audio endpoints are gated by the same opt-in bearer check as every other POST
 route — see [Auth and exposure](#auth-and-exposure) below.
 

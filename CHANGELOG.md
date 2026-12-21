@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.106.0] - 2026-12-21
+
+### Added
+
+- `POST /v1/audio/speech` streams clause by clause when asked: `"stream_format": "audio"` with `"response_format": "pcm"` makes the realtime bridge split the input into clauses (the `/v1/realtime` sentence chunker) and send each clause's PCM as soon as it is synthesized, so the first bytes arrive after one clause instead of the whole text. The response carries `X-Lobes-Speech-Clauses`. Without the field the response is buffered as before.
+
+### Changed
+
+- `stream_format` is no longer ignored: `sse`, any unknown value, or `audio` with a WAV response is now a 400 instead of a silently buffered 200.
+
 ## [0.105.1] - 2026-12-21
 
 ### Added
