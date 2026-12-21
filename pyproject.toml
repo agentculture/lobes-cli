@@ -1,6 +1,6 @@
 [project]
 name = "lobes-cli"
-version = "0.105.0"
+version = "0.105.1"
 description = "lobes — run, assess, and switch the local vLLM model."
 readme = "README.md"
 license = "Apache-2.0"
@@ -35,7 +35,10 @@ realtime = [
     "scipy>=1.14",
     "python-multipart>=0.0.9",
     "silero-vad>=5.1",
-    "torch>=2.5",
+    # <2.16: torch 2.16 has no torch.jit.load, so silero-vad (6.2.1 and 6.3 alike)
+    # cannot load its TorchScript model and every /v1/realtime session errors
+    # vad_unavailable. 2.14.1 and 2.15.0 measured working (2026-12-21).
+    "torch>=2.5,<2.16",
 ]
 # The Chatterbox TTS sidecar container (the `chatterbox` service in
 # docker-compose.audio.yml). torch + chatterbox-tts itself are NOT listed here
