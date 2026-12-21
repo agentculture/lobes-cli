@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import json
+import urllib.error
 import urllib.request
 import uuid
 import wave
@@ -124,6 +125,8 @@ def _probe(opener: Opener, base: str, key: str | None, fam: str, role: str, time
             if not 200 <= status < 300:
                 return f"HTTP {status}"
             data = json.loads(r.read())
+    except urllib.error.HTTPError as exc:
+        return f"HTTP {exc.code}"
     except (OSError, ValueError, TypeError, AttributeError, IndexError) as exc:
         return f"{type(exc).__name__}"
     return "" if _valid(fam, data) else "unexpected response body"
