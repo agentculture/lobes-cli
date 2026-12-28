@@ -1,0 +1,102 @@
+Acceptance transcript: Nemotron 3.5 Super VL NVFP4 (+ MTP K=3) as the Thor's worker
+====================================================================================
+Window: 2026-12-28T13:4xZ -> 15:2xZ (UTC), four waves T1-T4, handler-direct
+        (worker subagent lane dead — backend routing error; documented contingency).
+Model:  nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4 @ revision
+        59b8721646c38111a242da18218859fb2b454322 (PINNED — never hub HEAD)
+Image:  narandill/mjolnir-vllm:v0.35.0rc0.dev (vLLM 0.34.0rc1.dev1133+g647a76866,
+        built on the Thor from the vLLM nightly; sm_110)
+Spec:   built-in MTP head, speculative-config {method: mtp, num_speculative_tokens: 3}
+        (2-key minimal block; the draft head is the checkpoint's own mtp.layers.0)
+Lane:   standalone container mjolnir-vllm, http://thor:6011, served id
+        nemotron-3.5-super-vl, joins lobes_default as mjolnir-vllm:8000
+Config: nemotron-NVFP4_MTP.config.yaml (verbatim in the recipe; live-box md5
+        c3d99d0c2882290629975347454d7cb3); runner nemotron-worker-run.sh
+        (deployed copy md5 d788d1a3ab1ffb50e406b92038a6969f)
+
+Operator decisions recorded at window open:
+  - migrate Thor worker from Qwen4-35B-A3B/DFlash2 to Nemotron Super VL + MTP
+  - --trust-remote-code permanent; gpu-memory-utilization per the measured recipe
+  - validate on opencode review tasks BEFORE migration steps; scripted vision/
+    spec/speed tests AFTER (Gate 2)
+  - user available for physical intervention (used once: reboot, see T3a)
+  - never touch model-gear-* containers, gateways, or prod-scheduler; spark2 is
+    the test bed; production Spark is probe-only
+
+--- T1: download + base boot — BOOT-PASS ---
+Oracle 7/7, 0 ERROR lines. Base (no spec): KV 1,458,596 tokens / 5.56x at 262144,
+init 286.21 s, health 200 at t=420 s. Weights 68.35 GiB.
+
+--- T2: acceptance on the base lane — PASS ---
+13K-token repro ALL_3_PASS (bang-0), wall-clock 8.2-21.3 s per run (no-spec
+baseline; APC 3328/3358 cached). Review tasks 4/4. Vision 2/2 (six marks + exact
+corner mapping — ViT end-to-end, vision-ON-by-default proven). Empty-content
+defect RESOLVED as a reasoning-budget artifact (sane budgets >= 256).
+
+--- T3a: MTP config swap — BOOT-FAIL (GPU memory state) ---
+Config shape PROVEN: the 2-key speculative-config block was accepted and the head
+resolved (SpeculativeConfig(method='mtp', num_spec_tokens=3)). Boot died at the
+memory gate: 30.44/122.82 GiB free vs 92.12 desired.
+MECHANICS FINDING (verbatim from the engine log): vLLM's abort-mode shutdown
+runs mode=abort timeout=0s and force-kills the engine core mid-teardown,
+regardless of docker's grace period — ~92 GiB of driver memory stranded,
+unreclaimable. docker restart/stop -t 60 does NOT prevent it. The ONLY leak-free
+swap on this box is a FRESH boot (docker rm of an EXITED container + docker run).
+Rollback executed (base config restored, md5 fa0e8218 verified); base restart also
+fail-fasted (persistent leak) -> user-executed reboot required.
+
+--- T3b: MTP boot after reboot — BOOT-PASS, MTP K=3 LIVE ---
+Post-reboot gates green (MemAvailable 114.1 GiB — the leak was released by the
+reboot, confirming reboot is the only release). Fresh boot via runner: container
+6c67efeca524, health 200 at t=460 s. MTP HEAD LOADED (the one thing T3a left
+unproven): "Resolved architecture: NemotronHMTPModel"; draft layer
+['mtp.layers.0.mixer.attn'] kept (built-in head, no separate drafter); ERROR 0.
+Weights 70.06 GiB (+1.71 vs base); KV 1,077,383 tokens / 4.11x; init 340.86 s.
+Acceptance: repro ALL_3_PASS (bang-0); decode 40.0 tok/s, TTFT 0.34 s.
+Engine warning recorded (finding): K>1 runs multiple forwards on the same single
+MTP layer -> may lower acceptance rate; no per-request spec metrics on this
+config (per_request_spec_decode_metrics='none').
+
+--- T4: Gate 2 scripted tests — PASS (read-only window) ---
+Same container open-to-close (StartedAt 14:57:34Z, RestartCount 0), config md5
+unchanged, ERROR 0, health 200 at both ends; spec lines confirmed in the fresh
+log at open AND close (method='mtp', num_spec_tokens=3).
+1. Vision 2/2: six marks + exact corner mapping both runs (9.1 s / 6.9 s).
+2. Video 2/2: quadrants + left->right motion both runs; 780 multimodal video
+   tokens each — the EVS/media-io path WORKS (video-pruning-rate 0.5 +
+   fps=2/num_frames=256); NO errors/empties/hangs — open PR #76984 risk STOOD
+   DOWN for this engine build. Finding: run 1 trajectory phrasing "diagonally
+   toward the top-right" vs the fixture's pure horizontal sweep (fps=2 sampling
+   interpolation; dominant direction correct; gate criterion met).
+3. Speed recorded + sane (production anchors, spec-ON): text 39.9 tok/s (TTFT
+   0.34 s — consistent with the T3b 40.0 anchor), image 36.9 (TTFT 1.15), video
+   34.7 (TTFT 0.99). No collapses/hangs.
+4. Reviews 4/4 with spec active: T1 planted s[:-1] bug identified in BOTH runs
+   with the correct fix `return s == s[::-1]` in both saved bodies; T2 covers
+   latency + error-handling + configurability in both; substantial visible
+   content (887-5924 chars).
+
+--- PROD-STACK FINDING (reported, NOT executed — constraint) ---
+model-gear-vllm-embed / model-gear-vllm-rerank crash-loop: root cause is an
+EXPIRED HF OAuth token (401 resolving the Qwen3-Embedding/Reranker repo trees +
+"OAuth token has expired: \"exp\" claim timestamp check failed" in their logs;
+RestartCount=9, ExitCode=0, OOMKilled=false; supervisor holding "3 starts in
+600s"). The earlier GPU-pressure hypothesis is DISPROVEN by this evidence. The
+Nemotron lane is unaffected (HF_HUB_OFFLINE=1, pinned local snapshot). Prod-side
+fix per the containers' own log text: refresh the token, then
+'lobes up embedder --apply' / 'lobes up reranker --apply' (or clear
+/logs/model-gear/lane-state/*.starts).
+
+--- HONEST GAPS (not covered by this transcript) ---
+- The MTP SPEEDUP DELTA is UNPROVEN: no spec-off tok/s baseline exists for this
+  model/lane (T2 measured wall-clock only). 39.9/40.0 tok/s are spec-on
+  production anchors, not a claimed improvement.
+- Per-request acceptance metrics are unavailable (per_request_spec_decode_metrics
+  ='none'); acceptance is judged by coherence + speed, not acceptance rate.
+- K=4 stays on record ONLY if future speed evidence shows weakness.
+- Long-run soak behavior beyond the T4 window is not covered.
+- The embed/rerank RECOVERY is not covered (prod-side fix, reported not executed).
+
+--- MECHANICS RULE (hard, for future windows) ---
+NEVER docker restart/stop a running 120B lane on Thor. Fresh boot of an
+exited/absent container (the runner's path) is the only leak-free swap.

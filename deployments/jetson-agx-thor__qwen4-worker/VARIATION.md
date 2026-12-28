@@ -1,5 +1,13 @@
 # `jetson-agx-thor__qwen4-worker` — Thor serving `worker` on Qwen4-35B-A3B
 
+> **Superseded (2026-12-28).** The Thor's `worker` lane was reinstated to
+> Nemotron 3.5 Super VL NVFP4 + MTP K=3 — see
+> `deployments/jetson-agx-thor__nemotron-worker/`. This variation stays in the
+> catalog as the historical capture of the Qwen4-35B-A3B / DFlash2 K=7 period
+> (2026-12-14 → 2026-12-28); it is kept, not deleted (cite-don't-delete). Its
+> open contract mismatch (text-only lane vs an image/video `worker` advert) is
+> resolved by the Nemotron recipe, which is a VL model.
+
 ## What this variation is
 
 A **Jetson AGX Thor** (sm_110, 122.8 GiB unified), card profile `thor`, that

@@ -1,0 +1,89 @@
+# NVFP4 — first-boot Thor config for NVIDIA-Nemotron-3.5-Super-VL-120B-A12B:
+# the measured DGX Spark recipe (super-vl-interactive.yaml, vLLM v0.32.0,
+# 2026-10-25) minus the LiLiCorr DFlash drafter — prove the arch loads, the
+# C-RADIO ViT runs, the Mamba-2 cache works and the fp8 KV sizes, before any
+# speculation. The checkpoint's own design (hf_quant_config.json):
+# MIXED_PRECISION weights (NVFP4 group-16 experts, FP8 attention/mamba
+# projections), kv_cache_quant_algo FP8. FINDINGS.md: the a–e evidence.
+model: nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4
+revision: 59b8721646c38111a242da18218859fb2b454322   # the measured revision
+served-model-name: nemotron-3.5-super-vl             # the card's API name
+
+# NemotronH_Omni_Reasoning_V3: 87 base layers = 77 Mamba-2/MoE + 10
+# full-attention (head_dim 128, GQA 32:2) + a 1-layer MTP head
+# (attention+moe); MoE 512 routed / 22 active + 1 shared; C-RADIO ViT
+# (hidden 1280, 32 layers). The remote code ships in the snapshot
+# (configuration/modeling_nemotron_h_omni.py, modeling_radio.py) —
+# trust-remote-code is required.
+quantization: modelopt          # vLLM resolves modelopt_mixed (the boot log)
+dtype: bfloat16
+trust-remote-code: true
+
+# ── Memory: single-sequence agent lane, ~118 GB free on this Thor ──────
+# 262144 = the size measured on Spark (the LCB windows); the card's 1M
+# default is left off. KV pinned at the measured 7 GiB (1x 262144 needs
+# 6.29 GiB; the boot log: 291,471 tokens = 1.11x concurrency). With a pin
+# the utilization only gates the startup free check (0.75 x 122 GB =
+# 91.5 GB <= 118 GB free; 0.75 is the card's own value — the Spark 0.65
+# was a desktop-headroom move Thor does not need):
+# 70 GiB weights + 7 GiB KV + ~1.5 GiB ViT/connector (bf16) + ~5-10 GiB
+# graphs/activations ≈ 84-88.5 GiB.
+max-model-len: 262144
+max-num-seqs: 1
+gpu-memory-utilization: 0.75
+kv-cache-memory-bytes: 7516192768
+max-num-batched-tokens: 8192
+
+# ── Attention / KV ─────────────────────────────────────────────────────
+# fp8 KV = the checkpoint's own design (kv_cache_quant_algo: FP8); NVFP4 KV
+# is unavailable on SM110 (the fa2-nvfp4 families are sm_80/90/120, never
+# sm_110). FlashInfer serves fp8 natively on thor (the availability table)
+# and auto-selected it on the measured Spark boot (out of
+# ['FLASHINFER', 'TRITON_ATTN']); pinned so the backend cannot drift with
+# a vLLM default. A MJOLNIR variant comes later: the kernel's verified
+# envelope is hd256 / GQA-8, this model is hd128 / GQA 32:2 (FINDINGS b).
+kv-cache-dtype: fp8
+attention-backend: flashinfer
+enable-flashinfer-autotune: true
+linear-backend: auto            # do NOT hardcode flashinfer-cutlass — that's
+                                # the SM120 GEMM path, not SM110
+
+# ── ViT: the sm_110 PTX-crash workaround (vLLM issue #38411), as the
+# other Thor VL configs ─────────────────────────────────────────────────
+mm-encoder-attn-backend: TORCH_SDPA
+
+# ── Mamba-2 cache: the card's own vLLM flags (measured on Spark, the same
+# vLLM). If the flashinfer mamba kernel is absent on sm_110, drop
+# mamba-backend + the rounding/philox/ckpt lines and keep block-size /
+# prefix-match-unit — vLLM's default backend served the Qwen3.6 mamba
+# hybrid on this image. ─────────────────────────────────────────────────
+mamba-backend: flashinfer
+mamba-ssm-cache-dtype: float16
+enable-mamba-cache-stochastic-rounding: true
+mamba-cache-philox-rounds: 5
+enable-mamba-shared-prefix-checkpoint: true
+block-size: 64                  # the card's mamba alignment (its datacenter
+prefix-match-unit: 64           # recipes pass the same pair)
+
+# ── Multimodal: the measured recipe's video sampling (720p, 1-2 min mp4) ─
+video-pruning-rate: 0.5
+media-io-kwargs: '{"video": {"fps": 2, "num_frames": 256}}'
+
+# ── Tool / reasoning parsing: the card's parsers ───────────────────────
+enable-auto-tool-choice: true
+tool-call-parser: qwen3_coder
+reasoning-parser: nemotron_v3
+
+# No speculative decoding on first boot (FINDINGS e): of the card's two
+# options — the built-in MTP head (K=3 on its H100 recipe) and the
+# LiLiCorr DFlash drafter (K=7, the Spark recommendation) — the MTP head
+# is the safer follow-up variant: self-contained (no second model, no
+# drafter revision pin, no draft-metadata rebuild path — the measured
+# v0.32.0 dflash boot logged all three quirks). Next variant: add
+# speculative-config: {method: mtp, num_speculative_tokens: 3}; after
+# that a NVFP4_DFLASH leg (LiLiCorr K=7, the Spark shape) on the official
+# image, per the Qwen3.6 NVFP4_DFLASH convention.
+
+speculative-config:
+  method: mtp
+  num_speculative_tokens: 3
