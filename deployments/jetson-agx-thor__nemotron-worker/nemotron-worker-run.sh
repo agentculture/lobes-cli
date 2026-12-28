@@ -26,6 +26,7 @@
 set -euo pipefail
 docker rm -f mjolnir-vllm 2>/dev/null || true
 docker run -d --name mjolnir-vllm \
+  --network lobes_default \
   --volume /home/thor/.local/share/mjolnir/models:/data/models --volume /home/thor/.local/share/mjolnir/cache:/data/cache --volume /home/thor/.local/share/mjolnir/kernels-cache:/data/kernels-cache --volume /home/thor/.local/share/mjolnir/flashinfer-cache:/data/flashinfer-cache --volume /home/thor/.local/share/mjolnir/triton-cache:/data/triton-cache --volume /dev/shm:/dev/shm --volume /etc/localtime:/etc/localtime:ro --volume /home/thor/.local/share/mjolnir/tiktoken:/data/tiktoken --volume /home/thor/git/mjolnir-qwen4/configs:/configs:ro --volume /etc/machine-id:/etc/machine-id:ro --volume /home/thor/.local/share/mjolnir/models/huggingface:/data/models/huggingface \
   -p 6011:8000 \
   --gpus all \
