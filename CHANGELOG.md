@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.106.0] - 2026-12-28
+
+### Added
+
+- deployments/jetson-agx-thor__nemotron-worker/ — the Thor's worker lane on NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4 (revision 59b87216 pinned, never hub HEAD) with the checkpoint's built-in MTP head as a K=3 speculative decoder, captured as a deployment variation: lock (57 rendered env keys + 21 file digests), VARIATION.md, the fresh-boot runner and the mjolnir config.yaml verbatim, and the current compose chain including the 2026-12-21 realtime Hebrew-voice stack. It reinstates the Nemotron Super VL worker retired 2026-12-14 for Qwen4-35B-A3B/DFlash2; the qwen4-worker variation stays in the catalog as history.
+- docs/evidence/2026-12-28-accept-nemotron-worker-thor.txt — the Nemotron worker migration acceptance transcript (waves T1-T4): base boot oracle, the no-spec acceptance battery (vision 2/2), the MTP boot with the head loaded plus the T3a mechanics finding (in-place restart strands ~92 GiB of driver memory via abort-mode force-kill; fresh boot is the only leak-free swap), and the Gate 2 scripted battery on the MTP lane (vision 2/2, video 2/2 through the EVS/fps=2 path with the open PR #76984 risk stood down, spec-on speed anchors text 39.9 / image 36.9 / video 34.7 tok/s, reviews 4/4 with spec active). The MTP speedup delta is unproven (no spec-off baseline exists for this model/lane) — recorded, not claimed.
+
+### Changed
+
+- CLAUDE.md: the worker paragraph updated to Nemotron 3.5 Super VL NVFP4 + MTP K=3 (2026-12-28). The qwen4-era contract mismatch (text-only lane vs an image/video worker advert) is resolved — this is a VL model and vision/video are measured working.
+- deployments/jetson-agx-thor__qwen4-worker/VARIATION.md marked superseded (kept, not deleted — cite-don't-delete).
+
 ## [0.105.1] - 2026-12-21
 
 ### Added

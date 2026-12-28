@@ -362,26 +362,38 @@ entry, and the `thor-muse` shape all **stay in-tree** (cite-don't-delete) —
 dormant, not deleted — and the tier vocabulary above still ranks `worker` <
 `muse`. See `docs/gemma-4-31b-nvfp4.md`.
 
-**`worker` today (2026-12-14): Qwen4-35B-A3B on the Jetson AGX Thor**
-(`RadixArk/Qwen4-35B-A3B-NVFP4` + the DFlash2 drafter, K=7; 262144; 4
-sequences), run as the container `mjolnir-vllm` from mjolnir PR #92 by
-`deployments/jetson-agx-thor__qwen4-worker/qwen4-worker-run.sh`, and wired in
-through `WORKER_BASE_URL=http://mjolnir-vllm:8000`. The boot and smoke are
-measured (`docs/evidence/2026-12-14-accept-qwen4-worker-thor.txt`). Throughput
-is **not**: the gated bench sweep has not run, so the 74.9 / 83.7 / 197.7
-tok/s figures are still PR #92's claims. Three cautions:
+**`worker` today (2026-12-28): Nemotron 3.5 Super VL NVFP4 + MTP on the
+Jetson AGX Thor** (`nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4` @
+`59b87216` pinned; the checkpoint's **built-in MTP head** as speculative
+decoder, K=3 — no separate drafter; 262144; **single sequence**; **VL — vision
++ video ON**), run as the container `mjolnir-vllm` by
+`deployments/jetson-agx-thor__nemotron-worker/nemotron-worker-run.sh`, and
+wired in through `WORKER_BASE_URL=http://mjolnir-vllm:8000`. The boot and the
+Gate-2 battery are measured (`docs/evidence/2026-12-28-accept-nemotron-worker-
+thor.txt`: vision 2/2, video 2/2 through the EVS/fps=2 path, reviews 4/4 with
+spec active). Throughput is measured **spec-on only** (text 39.9 / image 36.9
+/ video 34.7 tok/s decode); the **speedup delta is unproven** — no spec-off
+tok/s baseline exists for this model/lane, so those are production anchors, not
+a claimed improvement. Three cautions:
 
-- **The lane is text-only** (`language-model-only: true`), but the `worker`
-  advert still lists image and video understanding. That mismatch is open.
+- **The old text-only mismatch is resolved here.** This is a VL model (C-RADIO
+  ViT), and image and video understanding are measured working (T2/T4), so the
+  `worker` advert (image + video) now matches the lane. (The Qwen4 capture this
+  replaces was `language-model-only: true` and the mismatch was open there.)
 - **It does not survive a reboot** (`restart=no`, deliberately, so that it does
   not race the embed/rerank boots). Boot it with the run script once those are
   healthy.
-- **Never restart it in place.** Stop, reboot, boot. Stopping a large lane on
-  the Thor strands about 78-97 GiB of driver memory.
+- **Never restart it in place.** vLLM's abort-mode shutdown force-kills the
+  engine core mid-teardown and strands ~92 GiB of driver memory, unreclaimable
+  without a reboot (measured 2026-12-28, T3a; `docker restart`/`stop -t N` does
+  NOT prevent it — consistent with the 78-97 GiB observed on the Qwen4 lane).
+  Stop, reboot, then fresh-boot with the runner.
 
-Between Bolt (below) and Qwen4, the Thor served `worker` on Nemotron 3.5
-Super VL and then on Inkling-2-Mini, which is retired. Their records are in a
-separate PR.
+Thor `worker` lineage: Bolt (below) → Nemotron 3.5 Super VL (original, retired
+2026-12-14) → Inkling-2-Mini (retired) → Qwen4-35B-A3B + DFlash2 K=7
+(2026-12-14, `deployments/jetson-agx-thor__qwen4-worker/`) → **Nemotron 3.5
+Super VL + MTP K=3 (reinstated 2026-12-28)**. Bolt's and Inkling's records are
+in a separate PR; the Qwen4 capture stays in the catalog as history.
 
 **`worker` re-checkpointed again (2026-10-26, operator decision): Nemotron 3.5
 Bolt 74B-A9B 24GB, hosted on the DGX Spark.** The catalog's `worker` role_hint

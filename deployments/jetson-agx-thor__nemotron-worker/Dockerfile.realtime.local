@@ -1,0 +1,8 @@
+# Thor, 2026-12-21: lobes-cli[realtime] resolves torch 2.16, whose torch.jit has no
+# load(), so silero-vad cannot load and every /v1/realtime session errors
+# vad_unavailable. Pin the last torch measured working (2.13, the Spark image), CPU
+# wheel: the bridge runs Silero on CPU. Remove once the realtime extra caps torch.
+FROM lobes-realtime:local
+USER root
+RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu "torch==2.13.0"
+USER realtime
