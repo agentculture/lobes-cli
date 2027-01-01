@@ -170,9 +170,16 @@ def test_reachy_camera_is_invoked_once_only_for_a_direct_request():
 
 
 def test_reachy_image_must_be_a_local_inline_jpeg():
-    frame = {"type": "conversation.item.create", "item": {"type": "message", "role": "user", "content": [
-        {"type": "input_image", "image_url": "data:image/jpeg;base64,/9j/"},
-    ]}}
+    frame = {
+        "type": "conversation.item.create",
+        "item": {
+            "type": "message",
+            "role": "user",
+            "content": [
+                {"type": "input_image", "image_url": "data:image/jpeg;base64,/9j/"},
+            ],
+        },
+    }
     assert image_from_message(frame) == "data:image/jpeg;base64,/9j/"
     frame["item"]["content"][0]["image_url"] = "https://example.invalid/frame.jpg"
     assert image_from_message(frame) is None

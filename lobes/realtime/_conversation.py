@@ -151,7 +151,6 @@ synchronous loop and every guarantee in :mod:`._floor` is inert at runtime.
 from __future__ import annotations
 
 import json
-
 from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -175,6 +174,7 @@ from ._floor import (
     ToolCallRequested,
     estimate_spoken_prefix,
 )
+from ._reachy_vision import explicit_look
 from ._sentences import DEFAULT_EAGER_FIRST_MIN_CHARS, SentenceChunker
 from ._session import (
     ErrorCode,
@@ -207,7 +207,6 @@ from ._wire import (
     is_function_call_output,
     is_session_update,
 )
-from ._reachy_vision import explicit_look
 from .protocol import BYTES_PER_SAMPLE, TTS_SAMPLE_RATE, gen_item_id, timestamp_ms
 
 # The client's opt-in. OpenAI-Realtime's own event name, adopted for its
@@ -726,7 +725,9 @@ class ConversationBridge:
         if not any(tool.get("name") == "camera" for tool in self.session.config.tools or ()):
             return False
         requested = self._request_tool_call(
-            ToolCallResult(gen_item_id(), "camera", json.dumps({"question": self.local_camera_question})),
+            ToolCallResult(
+                gen_item_id(), "camera", json.dumps({"question": self.local_camera_question})
+            ),
             turn_id=turn_id,
             authorized_camera=True,
         )
@@ -1111,7 +1112,9 @@ class ConversationBridge:
         entry for a turn whose result can never arrive.
         """
         if self.local_camera_enabled and result.name == "camera" and not authorized_camera:
-            return self.fail_generate("Camera capture requires an explicit look request", turn_id=turn_id)
+            return self.fail_generate(
+                "Camera capture requires an explicit look request", turn_id=turn_id
+            )
         if not self.floor.on_tool_call(
             call_id=result.call_id,
             name=result.name,

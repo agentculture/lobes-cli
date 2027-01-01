@@ -52,7 +52,12 @@ from ._conversation import (
     resolve_voice_model,
 )
 from ._pcm import needs_resample, resampled_frame_count, take_aligned_samples
-from ._reachy_vision import PollenToolEvents, attached_camera_result, image_from_message, observe_local_frame
+from ._reachy_vision import (
+    PollenToolEvents,
+    attached_camera_result,
+    image_from_message,
+    observe_local_frame,
+)
 from ._segmenter import Segmenter, SpeechPaused, SpeechResumed, SpeechStarted, SpeechStopped
 from ._sentences import SentenceChunker
 from ._session import Session, SessionConfigError, event_to_dict, parse_session_config
@@ -427,7 +432,9 @@ async def realtime(websocket: WebSocket) -> None:
         segmenter = await _arm_segmenter(websocket, session)
         if segmenter is None:
             return  # VAD is down; the named error is already sent
-        await _pump_session(websocket, bridge, sender, cancels, segmenter, input_rate, tasks, clock, camera_url)
+        await _pump_session(
+            websocket, bridge, sender, cancels, segmenter, input_rate, tasks, clock, camera_url
+        )
     except WebSocketDisconnect:
         pass
     except Exception:
@@ -455,7 +462,11 @@ async def realtime(websocket: WebSocket) -> None:
 
 
 def _build_bridge(  # pragma: no cover
-    session: Session, cancels: "_ResponseCancels", clock: StageClock, *, local_camera_enabled: bool = False
+    session: Session,
+    cancels: "_ResponseCancels",
+    clock: StageClock,
+    *,
+    local_camera_enabled: bool = False,
 ) -> ConversationBridge:
     """Construct this session's conversation bridge from the live settings.
 
@@ -573,7 +584,9 @@ class _Sender:  # pragma: no cover
     preceded it.
     """
 
-    def __init__(self, websocket: WebSocket, bridge: ConversationBridge, *, pollen: bool = False) -> None:
+    def __init__(
+        self, websocket: WebSocket, bridge: ConversationBridge, *, pollen: bool = False
+    ) -> None:
         self._websocket = websocket
         self._bridge = bridge
         self._lock = asyncio.Lock()
@@ -1527,9 +1540,20 @@ async def _pump_session(  # pragma: no cover
                     image = image_from_message(payload)
                     if image is not None:
                         camera_used = call.call_id
-                        tasks.track(asyncio.create_task(_answer_camera(
-                            image, camera_url, call.call_id, bridge, sender, cancels, tasks, clock
-                        )))
+                        tasks.track(
+                            asyncio.create_task(
+                                _answer_camera(
+                                    image,
+                                    camera_url,
+                                    call.call_id,
+                                    bridge,
+                                    sender,
+                                    cancels,
+                                    tasks,
+                                    clock,
+                                )
+                            )
+                        )
                         continue
             was_awaiting_tool = bridge.awaiting_tool_result
             if not bridge.on_control_event(decision.payload):
@@ -1566,8 +1590,16 @@ async def _answer_camera(image, camera_url, call_id, bridge, sender, cancels, ta
     call = bridge.outstanding_tool_call
     if call is None or call.call_id != call_id or call.answered:
         return  # The user interrupted or the call timed out while vision was running.
-    if bridge.on_function_call_output({"type": "conversation.item.create", "item": {"type": "function_call_output", "call_id": call_id,
-                                                "output": json.dumps(output)}}):
+    if bridge.on_function_call_output(
+        {
+            "type": "conversation.item.create",
+            "item": {
+                "type": "function_call_output",
+                "call_id": call_id,
+                "output": json.dumps(output),
+            },
+        }
+    ):
         clock.stop("tool_wait")
         bridge.arm()
         _start_pending_response(bridge, sender, cancels, tasks, clock)

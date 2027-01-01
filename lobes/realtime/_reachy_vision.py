@@ -34,19 +34,11 @@ def image_from_message(payload: dict) -> str | None:
     if item.get("type") != "message" or item.get("role") != "user":
         return None
     content = item.get("content")
-    if (
-        not isinstance(content, list)
-        or len(content) != 1
-        or not isinstance(content[0], dict)
-    ):
+    if not isinstance(content, list) or len(content) != 1 or not isinstance(content[0], dict):
         return None
     part = content[0]
     url = part.get("image_url")
-    if (
-        part.get("type") != "input_image"
-        or not isinstance(url, str)
-        or not url.startswith(_JPEG)
-    ):
+    if part.get("type") != "input_image" or not isinstance(url, str) or not url.startswith(_JPEG):
         return None
     if len(url) > _MAX_ENCODED_IMAGE:
         return None
@@ -82,9 +74,7 @@ async def observe_local_frame(url: str, model: str, image: str, question: str) -
         "mjolnir-vllm",
     }:
         raise ValueError("Realtime camera vision requires a trusted local backend")
-    async with httpx.AsyncClient(
-        timeout=18.0, trust_env=False, follow_redirects=False
-    ) as client:
+    async with httpx.AsyncClient(timeout=18.0, trust_env=False, follow_redirects=False) as client:
         response = await client.post(
             url,
             json={
@@ -95,8 +85,7 @@ async def observe_local_frame(url: str, model: str, image: str, question: str) -
                         "content": [
                             {
                                 "type": "text",
-                                "text": "Answer briefly based only on what is visible. "
-                                + question,
+                                "text": "Answer briefly based only on what is visible. " + question,
                             },
                             {"type": "image_url", "image_url": {"url": image}},
                         ],
@@ -148,7 +137,5 @@ class PollenToolEvents:
         events.append(event)
         if kind == "response.function_call_arguments.done" and response_id is not None:
             self.awaiting_response = response_id
-            events.append(
-                {**event, "type": "response.done", "event_id": gen_event_id()}
-            )
+            events.append({**event, "type": "response.done", "event_id": gen_event_id()})
         return events
