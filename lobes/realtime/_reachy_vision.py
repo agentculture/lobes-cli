@@ -8,12 +8,15 @@ import json
 import re
 from urllib.parse import urlsplit
 
+from ._turn import TurnRequest, build_turn_payload
 from .protocol import gen_event_id, gen_response_id
 
 _EXPRESS_LOOK = re.compile(
     r"^(?:(?:reachy|ריצ'י|ריצ׳י)[ ,]+)?(?:(?:please|בבקשה) +)?"
-    r"(?:what (?:do|can) you see\b|look (?:at|around)\b|what am i holding\b|"
-    r"מה את[ה]? רואה|מה אני מחזיק[הת]?|תסתכל[י]? (?:על|סביב|קדימה)|תראה[י]? מה)"
+    r"(?:what (?:do|can) you see\b|(?:can|do) you see me\b|"
+    r"look (?:at|around)\b|what am i holding\b|מה את[ה]? רואה|מה אני מחזיק[הת]?|"
+    r"(?:האם )?(?:את[ה]? )?(?:יכול[ה]? לראות אותי|רואה אותי)|"
+    r"תסתכל[י]? (?:על|סביב|קדימה)|תראה[י]? מה)"
 )
 _NEGATION = re.compile(r"\b(?:do not|don't|never|אל|לא)\b")
 _JPEG = "data:image/jpeg;base64,"
@@ -62,10 +65,8 @@ def attached_camera_result(payload: dict, call_id: str) -> bool:
     return isinstance(result, dict) and result.get("image_attached") is True
 
 
-async def observe_local_frame(url: str, model: str, image: str, question: str) -> str:
-    """Send a frame to the configured same-host model, with no proxy or redirect."""
-    import httpx
-
+def vision_request(url: str, model: str, image: str, question: str, language: str) -> TurnRequest:
+    """Build the single multimodal generate request without persisting the frame."""
     target = urlsplit(url)
     if target.scheme != "http" or target.hostname not in {
         "localhost",
@@ -74,33 +75,30 @@ async def observe_local_frame(url: str, model: str, image: str, question: str) -
         "mjolnir-vllm",
     }:
         raise ValueError("Realtime camera vision requires a trusted local backend")
-    async with httpx.AsyncClient(timeout=18.0, trust_env=False, follow_redirects=False) as client:
-        response = await client.post(
-            url,
-            json={
-                "model": model,
-                "messages": [
-                    {
-                        "role": "user",
-                        "content": [
-                            {
-                                "type": "text",
-                                "text": "Answer briefly based only on what is visible. " + question,
-                            },
-                            {"type": "image_url", "image_url": {"url": image}},
-                        ],
-                    }
-                ],
-                "max_tokens": 180,
-                "temperature": 0.1,
-                "chat_template_kwargs": {"enable_thinking": False},
-            },
-        )
-        response.raise_for_status()
-    description = response.json()["choices"][0]["message"]["content"]
-    if not isinstance(description, str) or not description.strip():
-        raise ValueError("Local vision produced no observation")
-    return description.strip()
+    spoken_language = {"en": "English", "he": "Hebrew"}.get(language, language)
+    return TurnRequest(
+        url=url,
+        headers={"Content-Type": "application/json"},
+        body=build_turn_payload(
+            [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": question},
+                        {"type": "image_url", "image_url": {"url": image}},
+                    ],
+                }
+            ],
+            system_prompt=(
+                f"You are Reachy. Answer the user directly in spoken {spoken_language}. "
+                "Use only visible evidence. Give one or two short sentences without formatting."
+            ),
+            model=model,
+            max_tokens=128,
+            temperature=0.1,
+            stream=True,
+        ),
+    )
 
 
 class PollenToolEvents:

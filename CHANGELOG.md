@@ -9,8 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Lobes Realtime can request a stock Reachy camera frame for an explicit look request
-  and analyze it with a configured local vision model. The spoken conversation
-  receives the text observation.
+  and stream a spoken answer from a configured local multimodal model.
 
 ## [0.105.1] - 2026-12-21
 

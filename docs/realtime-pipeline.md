@@ -510,11 +510,12 @@ for the stock Reachy Conversation App through a client adapter using
 `REALTIME_LOCAL_VISION_MODEL` defaults to `nemotron-3.5-super-vl`. On Thor, the vision
 URL can be `http://mjolnir-vllm:8000/v1/chat/completions` on the same Docker network.
 
-A supported direct request such as “What do you see?” or “מה אתה רואה?” asks
-the robot for one frame. The JPEG is held in memory for the local request and the
-vision model's text observation is returned to the conversation. The realtime
-session ignores unsolicited images and rejects remote image URLs. Other clients
-retain the existing realtime protocol.
+A supported direct request such as “Can you see me?” or “אתה רואה אותי?” asks
+the robot for one frame. Lobes streams the spoken answer from the local multimodal
+model using the image and the user's question. The frame stays in memory for that
+request and the spoken answer goes into conversation history. The realtime session
+ignores unsolicited images and rejects remote image URLs. Other clients retain
+the existing realtime protocol.
 
 ### Barge-in: speaking over the machine
 

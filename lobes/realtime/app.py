@@ -56,7 +56,7 @@ from ._reachy_vision import (
     PollenToolEvents,
     attached_camera_result,
     image_from_message,
-    observe_local_frame,
+    vision_request,
 )
 from ._segmenter import Segmenter, SpeechPaused, SpeechResumed, SpeechStarted, SpeechStopped
 from ._sentences import SentenceChunker
@@ -64,7 +64,7 @@ from ._session import Session, SessionConfigError, event_to_dict, parse_session_
 from ._settings import VOICE_LANE, settings
 from ._speculation import LineBuffer, SegmentAudioCache, can_adopt
 from ._timings import FIRST_DELTA_STAGE, StageClock
-from ._turn import StreamAccumulator, ToolCallResult, TurnRequestError
+from ._turn import StreamAccumulator, ToolCallResult, TurnRequest, TurnRequestError
 from ._wire import DEFAULT_DELTA_CHUNK_BYTES, InboundKind, decide_inbound_message
 from .audio_facade import (
     SpeechRequestError,
@@ -465,7 +465,6 @@ def _build_bridge(  # pragma: no cover
     session: Session,
     cancels: "_ResponseCancels",
     clock: StageClock,
-    *,
     local_camera_enabled: bool = False,
 ) -> ConversationBridge:
     """Construct this session's conversation bridge from the live settings.
@@ -525,8 +524,9 @@ class _ActiveResponse:  # pragma: no cover
     applies.
     """
 
-    def __init__(self, turn_id: int) -> None:
+    def __init__(self, turn_id: int, camera_request: TurnRequest | None = None) -> None:
         self.turn_id = turn_id
+        self.camera_request = camera_request
         self.cancelled = False
         self.generate_task: asyncio.Task | None = None
         self.tts_task: asyncio.Task | None = None
@@ -879,6 +879,7 @@ async def _stream_generate(  # pragma: no cover
     turn_id: int,
     queue: asyncio.Queue,
     speculation: _Speculation | None = None,
+    local_only: bool = False,
 ) -> tuple[int, bytes, dict[str, str]] | None:
     """Stream the generate call, feeding sentences out as they complete.
 
@@ -903,7 +904,9 @@ async def _stream_generate(  # pragma: no cover
         if failure is not None:
             return failure
     else:
-        async with httpx.AsyncClient(timeout=_GENERATE_FORWARD_TIMEOUT) as client:
+        async with httpx.AsyncClient(
+            timeout=_GENERATE_FORWARD_TIMEOUT, trust_env=not local_only, follow_redirects=False
+        ) as client:
             async with client.stream(
                 "POST", request.url, headers=request.headers, json=request.body
             ) as response:
@@ -1028,6 +1031,7 @@ def _start_pending_response(  # pragma: no cover
     cancels: _ResponseCancels,
     tasks: _SessionTasks,
     clock: StageClock,
+    camera_request: TurnRequest | None = None,
 ) -> None:
     """Launch a response task if the bridge says one is due.
 
@@ -1044,7 +1048,7 @@ def _start_pending_response(  # pragma: no cover
     turn_id = bridge.take_pending_response()
     if turn_id is None:
         return
-    active = _ActiveResponse(turn_id)
+    active = _ActiveResponse(turn_id, camera_request)
     # Hand over whatever the pause started; the driver decides adoption.
     active.speculation, tasks.speculation = tasks.speculation, None
     cancels.active = active
@@ -1098,7 +1102,7 @@ async def _drive_response(  # pragma: no cover
         clock.start("tool_wait")
         log.info("Requested one Reachy frame for an explicit look request")
         return
-    if bridge.streaming_enabled:
+    if active.camera_request is not None or bridge.streaming_enabled:
         await _drive_streamed_response(bridge, sender, active, clock)
         return
     turn_id = active.turn_id
@@ -1226,7 +1230,7 @@ async def _drive_streamed_response(  # pragma: no cover
     turn.
     """
     turn_id = active.turn_id
-    request = bridge.build_generate_request(turn_id)
+    request = active.camera_request or bridge.build_generate_request(turn_id)
     if request is None:
         return  # the turn was interrupted or failed before we got here
     bridge.begin_generate_stream(turn_id)
@@ -1241,7 +1245,9 @@ async def _drive_streamed_response(  # pragma: no cover
     if spec is not None:
         log.info("session_id=%s speculation ADOPTED", bridge.session.session_id)
     active.generate_task = asyncio.create_task(
-        _stream_generate(request, bridge, sender, turn_id, queue, spec)
+        _stream_generate(
+            request, bridge, sender, turn_id, queue, spec, active.camera_request is not None
+        )
     )
     # The synth worker IS the TTS call as far as cancellation is concerned:
     # the floor's cancel_tts hook must reach whatever synthesis is in flight.
@@ -1272,7 +1278,10 @@ async def _drive_streamed_response(  # pragma: no cover
         clock.stop("generate")
         if failure is not None:
             status_code, body, headers = failure
-            bridge.on_generate_response(status_code, body, turn_id=turn_id, headers=headers)
+            if active.camera_request is not None:
+                bridge.fail_generate(f"Local vision returned HTTP {status_code}", turn_id=turn_id)
+            else:
+                bridge.on_generate_response(status_code, body, turn_id=turn_id, headers=headers)
             await sender.flush()
             return
         if bridge.awaiting_tool_result:
@@ -1578,18 +1587,23 @@ async def _pump_session(  # pragma: no cover
 
 
 async def _answer_camera(image, camera_url, call_id, bridge, sender, cancels, tasks, clock) -> None:
-    question = bridge.local_camera_question
-    try:
-        model = os.environ.get("REALTIME_LOCAL_VISION_MODEL", "nemotron-3.5-super-vl")
-        observation = await observe_local_frame(camera_url, model, image, question)
-        output = {"observation": observation}
-        log.info("Local vision returned a Reachy camera observation")
-    except (httpx.HTTPError, IndexError, KeyError, TypeError, ValueError) as exc:
-        log.warning("Local vision failed (%s)", type(exc).__name__)
-        output = {"error": "The local vision model could not analyze the camera frame."}
     call = bridge.outstanding_tool_call
     if call is None or call.call_id != call_id or call.answered:
-        return  # The user interrupted or the call timed out while vision was running.
+        return
+    request = None
+    try:
+        request = vision_request(
+            camera_url,
+            os.environ.get("REALTIME_LOCAL_VISION_MODEL", "nemotron-3.5-super-vl"),
+            image,
+            bridge.local_camera_question,
+            bridge.session.config.language,
+        )
+        output = {"status": "Camera frame captured"}
+        log.info("Routing a Reachy camera turn directly to local multimodal generation")
+    except ValueError as exc:
+        log.warning("Local vision was not configured correctly (%s)", type(exc).__name__)
+        output = {"error": "The local vision model is unavailable."}
     if bridge.on_function_call_output(
         {
             "type": "conversation.item.create",
@@ -1602,7 +1616,7 @@ async def _answer_camera(image, camera_url, call_id, bridge, sender, cancels, ta
     ):
         clock.stop("tool_wait")
         bridge.arm()
-        _start_pending_response(bridge, sender, cancels, tasks, clock)
+        _start_pending_response(bridge, sender, cancels, tasks, clock, request)
         await sender.flush()
 
 

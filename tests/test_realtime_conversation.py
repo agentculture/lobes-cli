@@ -32,7 +32,12 @@ import lobes.realtime._conversation as C
 import lobes.realtime._floor as F
 import lobes.realtime._session as S
 import lobes.realtime._wire as W
-from lobes.realtime._reachy_vision import PollenToolEvents, explicit_look, image_from_message
+from lobes.realtime._reachy_vision import (
+    PollenToolEvents,
+    explicit_look,
+    image_from_message,
+    vision_request,
+)
 from lobes.realtime.protocol import BYTES_PER_SAMPLE, CLIENT_SAMPLE_RATE, TTS_SAMPLE_RATE
 
 # ---------------------------------------------------------------------------
@@ -165,6 +170,9 @@ def test_reachy_camera_is_invoked_once_only_for_a_direct_request():
     assert bridge.request_local_camera(turn_id)
     assert not bridge.request_local_camera(turn_id)
     assert bridge.outstanding_tool_call.name == "camera"
+    assert explicit_look("Can you see me?")
+    assert explicit_look("אתה רואה אותי?")
+    assert explicit_look("האם אתה יכול לראות אותי?")
     assert not explicit_look("Do not look at me")
     assert not explicit_look("I wonder whether the camera works")
 
@@ -183,6 +191,24 @@ def test_reachy_image_must_be_a_local_inline_jpeg():
     assert image_from_message(frame) == "data:image/jpeg;base64,/9j/"
     frame["item"]["content"][0]["image_url"] = "https://example.invalid/frame.jpg"
     assert image_from_message(frame) is None
+
+
+def test_reachy_vision_request_generates_one_spoken_answer_from_the_frame():
+    frame = "data:image/jpeg;base64,/9j/"
+    url = "http://mjolnir-vllm:8000/v1/chat/completions"
+    request = vision_request(url, "nemotron-3.5-super-vl", frame, "אתה רואה אותי?", "he")
+    assert request.url == url
+    assert request.body["stream"] is True
+    assert "spoken Hebrew" in request.body["messages"][0]["content"]
+    assert request.body["messages"][1]["content"][1] == {
+        "type": "image_url",
+        "image_url": {"url": frame},
+    }
+    assert "tools" not in request.body
+    with pytest.raises(ValueError, match="trusted local backend"):
+        vision_request(
+            "https://example.invalid/v1/chat/completions", "vision", frame, "Look at me", "en"
+        )
 
 
 def test_pollen_tool_response_ends_before_result_and_followup_has_its_own_id():
