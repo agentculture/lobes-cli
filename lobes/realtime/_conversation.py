@@ -150,6 +150,8 @@ synchronous loop and every guarantee in :mod:`._floor` is inert at runtime.
 
 from __future__ import annotations
 
+import json
+
 from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -205,7 +207,8 @@ from ._wire import (
     is_function_call_output,
     is_session_update,
 )
-from .protocol import BYTES_PER_SAMPLE, TTS_SAMPLE_RATE, timestamp_ms
+from ._reachy_vision import explicit_look
+from .protocol import BYTES_PER_SAMPLE, TTS_SAMPLE_RATE, gen_item_id, timestamp_ms
 
 # The client's opt-in. OpenAI-Realtime's own event name, adopted for its
 # SHAPE only — full parity (session.update semantics, the conversation-item
@@ -536,6 +539,7 @@ class ConversationBridge:
         clock: Callable[[], int] = timestamp_ms,
         continuation_window_ms: int = 0,
         continuation_tool_hold_ms: int = 0,
+        local_camera_enabled: bool = False,
     ) -> None:
         self.session = session
         self.floor = Floor(
@@ -559,6 +563,8 @@ class ConversationBridge:
             sample_rate=TTS_SAMPLE_RATE,
         )
         self._generate = generate
+        self.local_camera_enabled = local_camera_enabled
+        self._camera_turn_id: int | None = None
         # Continuation merge (approved deviation d9, layer B). 0 = off.
         self._clock = clock
         self._continuation_window_ms = max(0, continuation_window_ms)
@@ -710,6 +716,27 @@ class ConversationBridge:
     def outstanding_tool_call(self) -> OutstandingToolCall | None:
         """The one call this session is waiting on, answered or not."""
         return self._tool_call
+
+    def request_local_camera(self, turn_id: int) -> bool:
+        """Ask the stock client to capture once for a supported spoken request."""
+        if not self.local_camera_enabled or self._camera_turn_id == turn_id:
+            return False
+        if not explicit_look(self.local_camera_question):
+            return False
+        if not any(tool.get("name") == "camera" for tool in self.session.config.tools or ()):
+            return False
+        requested = self._request_tool_call(
+            ToolCallResult(gen_item_id(), "camera", json.dumps({"question": self.local_camera_question})),
+            turn_id=turn_id,
+            authorized_camera=True,
+        )
+        if requested:
+            self._camera_turn_id = turn_id
+        return requested
+
+    @property
+    def local_camera_question(self) -> str:
+        return self._commit_text or ""
 
     def on_function_call_output(self, payload: Mapping[str, object]) -> bool:
         """A client tool result. ``True`` when it was accepted into history.
@@ -948,6 +975,7 @@ class ConversationBridge:
         self.floor.on_transcript(text, turn_id=self.floor.turn_id)
         if self.floor.state is FloorState.RESPONDING:
             self.session.append_history("user", text)
+            self._commit_text = text
 
     # -- the response, driven by the route -------------------------------
 
@@ -983,7 +1011,7 @@ class ConversationBridge:
             # The session's own declaration, passed straight through: `None`
             # (never declared) and `()` (declared empty) both leave the
             # payload byte-identical to a call that never mentions tools.
-            tools=self.session.config.tools,
+            tools=self._generate_tools(),
             tool_choice=self.session.config.tool_choice,
             # The operator's GENERATE_STREAM, threaded through to the one
             # payload key that changes the transport (deviation d7).
@@ -1019,7 +1047,7 @@ class ConversationBridge:
             model=self._generate.model,
             max_tokens=self._generate.max_tokens,
             temperature=self._generate.temperature,
-            tools=self.session.config.tools,
+            tools=self._generate_tools(),
             tool_choice=self.session.config.tool_choice,
             stream=True,
         )
@@ -1067,13 +1095,23 @@ class ConversationBridge:
             return self._request_tool_call(result, turn_id=turn_id)
         return self.floor.on_reply_text(result, turn_id=turn_id)
 
-    def _request_tool_call(self, result: ToolCallResult, *, turn_id: int) -> bool:
+    def _generate_tools(self) -> tuple[Mapping[str, object], ...] | None:
+        tools = self.session.config.tools
+        if self.local_camera_enabled and tools is not None:
+            return tuple(tool for tool in tools if tool.get("name") != "camera")
+        return tools
+
+    def _request_tool_call(
+        self, result: ToolCallResult, *, turn_id: int, authorized_camera: bool = False
+    ) -> bool:
         """Record the model's tool call and hand it to the client.
 
         The floor runs FIRST: a stale turn refuses the call, and then nothing
         at all is recorded — history must not gain an assistant ``tool_calls``
         entry for a turn whose result can never arrive.
         """
+        if self.local_camera_enabled and result.name == "camera" and not authorized_camera:
+            return self.fail_generate("Camera capture requires an explicit look request", turn_id=turn_id)
         if not self.floor.on_tool_call(
             call_id=result.call_id,
             name=result.name,

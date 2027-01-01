@@ -30,7 +30,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
+import os
 import time
 from typing import Annotated
 
@@ -50,6 +52,7 @@ from ._conversation import (
     resolve_voice_model,
 )
 from ._pcm import needs_resample, resampled_frame_count, take_aligned_samples
+from ._reachy_vision import PollenToolEvents, attached_camera_result, image_from_message, observe_local_frame
 from ._segmenter import Segmenter, SpeechPaused, SpeechResumed, SpeechStarted, SpeechStopped
 from ._sentences import SentenceChunker
 from ._session import Session, SessionConfigError, event_to_dict, parse_session_config
@@ -417,12 +420,14 @@ async def realtime(websocket: WebSocket) -> None:
         # (stt) opens on the turn commit, long before the response task that
         # runs the later ones exists.
         clock = StageClock()
-        bridge = _build_bridge(session, cancels, clock)
-        sender = _Sender(websocket, bridge)
+        pollen = websocket.query_params.get("client_protocol") == "pollen"
+        camera_url = os.environ.get("REALTIME_LOCAL_VISION_URL", "") if pollen else ""
+        bridge = _build_bridge(session, cancels, clock, local_camera_enabled=bool(camera_url))
+        sender = _Sender(websocket, bridge, pollen=pollen)
         segmenter = await _arm_segmenter(websocket, session)
         if segmenter is None:
             return  # VAD is down; the named error is already sent
-        await _pump_session(websocket, bridge, sender, cancels, segmenter, input_rate, tasks, clock)
+        await _pump_session(websocket, bridge, sender, cancels, segmenter, input_rate, tasks, clock, camera_url)
     except WebSocketDisconnect:
         pass
     except Exception:
@@ -450,7 +455,7 @@ async def realtime(websocket: WebSocket) -> None:
 
 
 def _build_bridge(  # pragma: no cover
-    session: Session, cancels: "_ResponseCancels", clock: StageClock
+    session: Session, cancels: "_ResponseCancels", clock: StageClock, *, local_camera_enabled: bool = False
 ) -> ConversationBridge:
     """Construct this session's conversation bridge from the live settings.
 
@@ -487,6 +492,7 @@ def _build_bridge(  # pragma: no cover
         generate_timeout_ms=int(_GENERATE_FORWARD_TIMEOUT * 1000),
         tool_wait_timeout_ms=settings.tool_wait_timeout_ms,
         chunk_bytes=DEFAULT_DELTA_CHUNK_BYTES,
+        local_camera_enabled=local_camera_enabled,
     )
     bridge.set_timings_provider(clock.snapshot)
     return bridge
@@ -567,15 +573,17 @@ class _Sender:  # pragma: no cover
     preceded it.
     """
 
-    def __init__(self, websocket: WebSocket, bridge: ConversationBridge) -> None:
+    def __init__(self, websocket: WebSocket, bridge: ConversationBridge, *, pollen: bool = False) -> None:
         self._websocket = websocket
         self._bridge = bridge
         self._lock = asyncio.Lock()
+        self._pollen = PollenToolEvents() if pollen else None
 
     async def flush(self) -> None:
         async with self._lock:
             for payload in self._bridge.drain():
-                await self._websocket.send_json(payload)
+                for event in self._pollen.translate(payload) if self._pollen else [payload]:
+                    await self._websocket.send_json(event)
 
 
 class _SessionTasks:  # pragma: no cover
@@ -1071,6 +1079,12 @@ async def _drive_response(  # pragma: no cover
     instead; everything below this line is the whole-reply path that
     ``GENERATE_STREAM=false`` selects, unchanged.
     """
+    if bridge.request_local_camera(active.turn_id):
+        if active.speculation is not None:
+            active.speculation.cancel()
+        clock.start("tool_wait")
+        log.info("Requested one Reachy frame for an explicit look request")
+        return
     if bridge.streaming_enabled:
         await _drive_streamed_response(bridge, sender, active, clock)
         return
@@ -1478,6 +1492,7 @@ async def _pump_session(  # pragma: no cover
     input_rate: int,
     tasks: _SessionTasks,
     clock: StageClock,
+    camera_url: str = "",
 ) -> None:
     """Receive audio until the client goes away, segmenting as it arrives.
 
@@ -1494,12 +1509,28 @@ async def _pump_session(  # pragma: no cover
     route in this module) is never imported by the offline suite.
     """
     pending = bytearray()
+    camera_ack: str | None = None
+    camera_used: str | None = None
     while True:
         message = await websocket.receive()
         if message["type"] == "websocket.disconnect":
             return
         decision = decide_inbound_message(message)
         if decision.kind is InboundKind.IGNORED:
+            payload = decision.payload or {}
+            call = bridge.outstanding_tool_call
+            if camera_url and call and call.name == "camera" and not call.answered:
+                if attached_camera_result(payload, call.call_id):
+                    camera_ack = call.call_id
+                    continue
+                if camera_ack == call.call_id and camera_used != call.call_id:
+                    image = image_from_message(payload)
+                    if image is not None:
+                        camera_used = call.call_id
+                        tasks.track(asyncio.create_task(_answer_camera(
+                            image, camera_url, call.call_id, bridge, sender, cancels, tasks, clock
+                        )))
+                        continue
             was_awaiting_tool = bridge.awaiting_tool_result
             if not bridge.on_control_event(decision.payload):
                 continue
@@ -1520,6 +1551,27 @@ async def _pump_session(  # pragma: no cover
             bridge, sender, cancels, segmenter, pending, input_rate, tasks, clock
         ):
             return  # VAD is down; the named error is already sent
+
+
+async def _answer_camera(image, camera_url, call_id, bridge, sender, cancels, tasks, clock) -> None:
+    question = bridge.local_camera_question
+    try:
+        model = os.environ.get("REALTIME_LOCAL_VISION_MODEL", "nemotron-3.5-super-vl")
+        observation = await observe_local_frame(camera_url, model, image, question)
+        output = {"observation": observation}
+        log.info("Local vision returned a Reachy camera observation")
+    except (httpx.HTTPError, IndexError, KeyError, TypeError, ValueError) as exc:
+        log.warning("Local vision failed (%s)", type(exc).__name__)
+        output = {"error": "The local vision model could not analyze the camera frame."}
+    call = bridge.outstanding_tool_call
+    if call is None or call.call_id != call_id or call.answered:
+        return  # The user interrupted or the call timed out while vision was running.
+    if bridge.on_function_call_output({"type": "conversation.item.create", "item": {"type": "function_call_output", "call_id": call_id,
+                                                "output": json.dumps(output)}}):
+        clock.stop("tool_wait")
+        bridge.arm()
+        _start_pending_response(bridge, sender, cancels, tasks, clock)
+        await sender.flush()
 
 
 def main() -> None:  # pragma: no cover - process entrypoint

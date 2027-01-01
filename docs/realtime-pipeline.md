@@ -502,6 +502,20 @@ only have been a probabilistic one. Both default to `1` — the voice lane
 deliberately claims lane *isolation*, which is proven, and not multi-session
 throughput, which is not (concurrent sessions remain unvalidated).
 
+### Local Reachy camera requests
+
+Set `REALTIME_LOCAL_VISION_URL` on a local realtime instance to enable camera requests
+for the stock Reachy Conversation App through a client adapter using
+`client_protocol=pollen`. The app's active personality must expose its `camera` tool.
+`REALTIME_LOCAL_VISION_MODEL` defaults to `nemotron-3.5-super-vl`. On Thor, the vision
+URL can be `http://mjolnir-vllm:8000/v1/chat/completions` on the same Docker network.
+
+A supported direct request such as “What do you see?” or “מה אתה רואה?” asks
+the robot for one frame. The JPEG is held in memory for the local request and the
+vision model's text observation is returned to the conversation. The realtime
+session ignores unsolicited images and rejects remote image URLs. Other clients
+retain the existing realtime protocol.
+
 ### Barge-in: speaking over the machine
 
 Speech detected while the machine holds the floor is a **barge-in**, and it
