@@ -30,7 +30,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
+import os
 import time
 from typing import Annotated
 
@@ -50,13 +52,19 @@ from ._conversation import (
     resolve_voice_model,
 )
 from ._pcm import needs_resample, resampled_frame_count, take_aligned_samples
+from ._reachy_vision import (
+    PollenToolEvents,
+    attached_camera_result,
+    image_from_message,
+    vision_request,
+)
 from ._segmenter import Segmenter, SpeechPaused, SpeechResumed, SpeechStarted, SpeechStopped
 from ._sentences import SentenceChunker
 from ._session import Session, SessionConfigError, event_to_dict, parse_session_config
 from ._settings import VOICE_LANE, settings
 from ._speculation import LineBuffer, SegmentAudioCache, can_adopt
 from ._timings import FIRST_DELTA_STAGE, StageClock
-from ._turn import StreamAccumulator, ToolCallResult, TurnRequestError
+from ._turn import StreamAccumulator, ToolCallResult, TurnRequest, TurnRequestError
 from ._wire import DEFAULT_DELTA_CHUNK_BYTES, InboundKind, decide_inbound_message
 from .audio_facade import (
     SpeechRequestError,
@@ -417,12 +425,16 @@ async def realtime(websocket: WebSocket) -> None:
         # (stt) opens on the turn commit, long before the response task that
         # runs the later ones exists.
         clock = StageClock()
-        bridge = _build_bridge(session, cancels, clock)
-        sender = _Sender(websocket, bridge)
+        pollen = websocket.query_params.get("client_protocol") == "pollen"
+        camera_url = os.environ.get("REALTIME_LOCAL_VISION_URL", "") if pollen else ""
+        bridge = _build_bridge(session, cancels, clock, local_camera_enabled=bool(camera_url))
+        sender = _Sender(websocket, bridge, pollen=pollen)
         segmenter = await _arm_segmenter(websocket, session)
         if segmenter is None:
             return  # VAD is down; the named error is already sent
-        await _pump_session(websocket, bridge, sender, cancels, segmenter, input_rate, tasks, clock)
+        await _pump_session(
+            websocket, bridge, sender, cancels, segmenter, input_rate, tasks, clock, camera_url
+        )
     except WebSocketDisconnect:
         pass
     except Exception:
@@ -450,7 +462,10 @@ async def realtime(websocket: WebSocket) -> None:
 
 
 def _build_bridge(  # pragma: no cover
-    session: Session, cancels: "_ResponseCancels", clock: StageClock
+    session: Session,
+    cancels: "_ResponseCancels",
+    clock: StageClock,
+    local_camera_enabled: bool = False,
 ) -> ConversationBridge:
     """Construct this session's conversation bridge from the live settings.
 
@@ -487,6 +502,7 @@ def _build_bridge(  # pragma: no cover
         generate_timeout_ms=int(_GENERATE_FORWARD_TIMEOUT * 1000),
         tool_wait_timeout_ms=settings.tool_wait_timeout_ms,
         chunk_bytes=DEFAULT_DELTA_CHUNK_BYTES,
+        local_camera_enabled=local_camera_enabled,
     )
     bridge.set_timings_provider(clock.snapshot)
     return bridge
@@ -508,8 +524,9 @@ class _ActiveResponse:  # pragma: no cover
     applies.
     """
 
-    def __init__(self, turn_id: int) -> None:
+    def __init__(self, turn_id: int, camera_request: TurnRequest | None = None) -> None:
         self.turn_id = turn_id
+        self.camera_request = camera_request
         self.cancelled = False
         self.generate_task: asyncio.Task | None = None
         self.tts_task: asyncio.Task | None = None
@@ -567,15 +584,19 @@ class _Sender:  # pragma: no cover
     preceded it.
     """
 
-    def __init__(self, websocket: WebSocket, bridge: ConversationBridge) -> None:
+    def __init__(
+        self, websocket: WebSocket, bridge: ConversationBridge, *, pollen: bool = False
+    ) -> None:
         self._websocket = websocket
         self._bridge = bridge
         self._lock = asyncio.Lock()
+        self._pollen = PollenToolEvents() if pollen else None
 
     async def flush(self) -> None:
         async with self._lock:
             for payload in self._bridge.drain():
-                await self._websocket.send_json(payload)
+                for event in self._pollen.translate(payload) if self._pollen else [payload]:
+                    await self._websocket.send_json(event)
 
 
 class _SessionTasks:  # pragma: no cover
@@ -858,6 +879,7 @@ async def _stream_generate(  # pragma: no cover
     turn_id: int,
     queue: asyncio.Queue,
     speculation: _Speculation | None = None,
+    local_only: bool = False,
 ) -> tuple[int, bytes, dict[str, str]] | None:
     """Stream the generate call, feeding sentences out as they complete.
 
@@ -882,7 +904,9 @@ async def _stream_generate(  # pragma: no cover
         if failure is not None:
             return failure
     else:
-        async with httpx.AsyncClient(timeout=_GENERATE_FORWARD_TIMEOUT) as client:
+        async with httpx.AsyncClient(
+            timeout=_GENERATE_FORWARD_TIMEOUT, trust_env=not local_only, follow_redirects=False
+        ) as client:
             async with client.stream(
                 "POST", request.url, headers=request.headers, json=request.body
             ) as response:
@@ -1007,6 +1031,7 @@ def _start_pending_response(  # pragma: no cover
     cancels: _ResponseCancels,
     tasks: _SessionTasks,
     clock: StageClock,
+    camera_request: TurnRequest | None = None,
 ) -> None:
     """Launch a response task if the bridge says one is due.
 
@@ -1023,7 +1048,7 @@ def _start_pending_response(  # pragma: no cover
     turn_id = bridge.take_pending_response()
     if turn_id is None:
         return
-    active = _ActiveResponse(turn_id)
+    active = _ActiveResponse(turn_id, camera_request)
     # Hand over whatever the pause started; the driver decides adoption.
     active.speculation, tasks.speculation = tasks.speculation, None
     cancels.active = active
@@ -1071,7 +1096,13 @@ async def _drive_response(  # pragma: no cover
     instead; everything below this line is the whole-reply path that
     ``GENERATE_STREAM=false`` selects, unchanged.
     """
-    if bridge.streaming_enabled:
+    if bridge.request_local_camera(active.turn_id):
+        if active.speculation is not None:
+            active.speculation.cancel()
+        clock.start("tool_wait")
+        log.info("Requested one Reachy frame for an explicit look request")
+        return
+    if active.camera_request is not None or bridge.streaming_enabled:
         await _drive_streamed_response(bridge, sender, active, clock)
         return
     turn_id = active.turn_id
@@ -1199,7 +1230,7 @@ async def _drive_streamed_response(  # pragma: no cover
     turn.
     """
     turn_id = active.turn_id
-    request = bridge.build_generate_request(turn_id)
+    request = active.camera_request or bridge.build_generate_request(turn_id)
     if request is None:
         return  # the turn was interrupted or failed before we got here
     bridge.begin_generate_stream(turn_id)
@@ -1214,7 +1245,9 @@ async def _drive_streamed_response(  # pragma: no cover
     if spec is not None:
         log.info("session_id=%s speculation ADOPTED", bridge.session.session_id)
     active.generate_task = asyncio.create_task(
-        _stream_generate(request, bridge, sender, turn_id, queue, spec)
+        _stream_generate(
+            request, bridge, sender, turn_id, queue, spec, active.camera_request is not None
+        )
     )
     # The synth worker IS the TTS call as far as cancellation is concerned:
     # the floor's cancel_tts hook must reach whatever synthesis is in flight.
@@ -1245,7 +1278,10 @@ async def _drive_streamed_response(  # pragma: no cover
         clock.stop("generate")
         if failure is not None:
             status_code, body, headers = failure
-            bridge.on_generate_response(status_code, body, turn_id=turn_id, headers=headers)
+            if active.camera_request is not None:
+                bridge.fail_generate(f"Local vision returned HTTP {status_code}", turn_id=turn_id)
+            else:
+                bridge.on_generate_response(status_code, body, turn_id=turn_id, headers=headers)
             await sender.flush()
             return
         if bridge.awaiting_tool_result:
@@ -1478,6 +1514,7 @@ async def _pump_session(  # pragma: no cover
     input_rate: int,
     tasks: _SessionTasks,
     clock: StageClock,
+    camera_url: str = "",
 ) -> None:
     """Receive audio until the client goes away, segmenting as it arrives.
 
@@ -1494,12 +1531,39 @@ async def _pump_session(  # pragma: no cover
     route in this module) is never imported by the offline suite.
     """
     pending = bytearray()
+    camera_ack: str | None = None
+    camera_used: str | None = None
     while True:
         message = await websocket.receive()
         if message["type"] == "websocket.disconnect":
             return
         decision = decide_inbound_message(message)
         if decision.kind is InboundKind.IGNORED:
+            payload = decision.payload or {}
+            call = bridge.outstanding_tool_call
+            if camera_url and call and call.name == "camera" and not call.answered:
+                if attached_camera_result(payload, call.call_id):
+                    camera_ack = call.call_id
+                    continue
+                if camera_ack == call.call_id and camera_used != call.call_id:
+                    image = image_from_message(payload)
+                    if image is not None:
+                        camera_used = call.call_id
+                        tasks.track(
+                            asyncio.create_task(
+                                _answer_camera(
+                                    image,
+                                    camera_url,
+                                    call.call_id,
+                                    bridge,
+                                    sender,
+                                    cancels,
+                                    tasks,
+                                    clock,
+                                )
+                            )
+                        )
+                        continue
             was_awaiting_tool = bridge.awaiting_tool_result
             if not bridge.on_control_event(decision.payload):
                 continue
@@ -1520,6 +1584,40 @@ async def _pump_session(  # pragma: no cover
             bridge, sender, cancels, segmenter, pending, input_rate, tasks, clock
         ):
             return  # VAD is down; the named error is already sent
+
+
+async def _answer_camera(image, camera_url, call_id, bridge, sender, cancels, tasks, clock) -> None:
+    call = bridge.outstanding_tool_call
+    if call is None or call.call_id != call_id or call.answered:
+        return
+    request = None
+    try:
+        request = vision_request(
+            camera_url,
+            os.environ.get("REALTIME_LOCAL_VISION_MODEL", "nemotron-3.5-super-vl"),
+            image,
+            bridge.local_camera_question,
+            bridge.session.config.language,
+        )
+        output = {"status": "Camera frame captured"}
+        log.info("Routing a Reachy camera turn directly to local multimodal generation")
+    except ValueError as exc:
+        log.warning("Local vision was not configured correctly (%s)", type(exc).__name__)
+        output = {"error": "The local vision model is unavailable."}
+    if bridge.on_function_call_output(
+        {
+            "type": "conversation.item.create",
+            "item": {
+                "type": "function_call_output",
+                "call_id": call_id,
+                "output": json.dumps(output),
+            },
+        }
+    ):
+        clock.stop("tool_wait")
+        bridge.arm()
+        _start_pending_response(bridge, sender, cancels, tasks, clock, request)
+        await sender.flush()
 
 
 def main() -> None:  # pragma: no cover - process entrypoint
